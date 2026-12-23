@@ -201,6 +201,15 @@ details.est_mais > summary { cursor: pointer; color: var(--est_azul); font-weigh
 .est_dificil { color: var(--est_azul); }
 .est_facil { color: var(--est_verde); }
 
+/* Gerar cartões */
+.est_previa { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto; border: 1px solid var(--est_borda); border-radius: 10px; }
+.est_arquivo { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.est_arquivo:focus-visible + .est_botao { outline: 3px solid var(--est_azul); outline-offset: 2px; }
+button.est_sugestao { display: flex; gap: 12px; align-items: flex-start; }
+.est_sugestao > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.est_sugestao[aria-pressed="false"] > span:last-child { opacity: .5; text-decoration: line-through; }
+.est_marca { flex: none; font-size: 22px; line-height: 1.1; color: var(--est_azul); }
+
 /* =========================================================
    7. FOLHA, AVISO RÁPIDO E ENTRAR
    ========================================================= */
@@ -431,13 +440,13 @@ function est_ir(tela) {
 function est_desenhar() {
   const telas = {
     login: est_telaLogin, carregando: est_telaCarregando, erro: est_telaErro,
-    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao
+    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao, gerar: est_telaGerar
   };
   const tela = est_estado.tela;
   document.body.classList.toggle("est_sem_barra", est_TELAS_SEM_BARRA.includes(tela));
   document.getElementById("est_tela").innerHTML = telas[tela]();
   document.getElementById("est_nav_inicio").classList.toggle("est_ativo", tela === "inicio");
-  document.getElementById("est_nav_novo").classList.toggle("est_ativo", tela === "cartao" && !est_rascunho.id);
+  document.getElementById("est_nav_novo").classList.toggle("est_ativo", tela === "gerar" || (tela === "cartao" && !est_rascunho.id));
   document.getElementById("est_nav_cartoes").classList.toggle("est_ativo", tela === "cartoes" || (tela === "cartao" && !!est_rascunho.id));
 }
 
@@ -484,6 +493,7 @@ function est_limpar() {
   Object.assign(est_estado, { obiAberto: false, filtro: "ingles", busca: "" });
   est_rodada = null;
   est_rascunho = {};
+  est_geracao = null;
   est_fecharFolha();
   est_ir("login");
 }
@@ -535,7 +545,7 @@ function est_blocoEstudo(codigo) {
     ? `<button class="est_botao est_botao_principal" onclick="est_comecarRodada('${codigo}')">Revisar ${est_quantos(Math.min(n, est_TAMANHO_RODADA))}</button>`
     : todos.length
       ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_comecarRodada('${codigo}', true)">Treinar sem valer</button>`
-      : `<button class="est_botao est_botao_principal" onclick="est_abrirCartao(null,'${codigo}')">Criar o primeiro cartão</button>`;
+      : `<button class="est_botao est_botao_principal" onclick="est_abrirGerar('${codigo}')">Gerar os primeiros cartões</button>`;
   return `
     <section class="est_estudo">
       <h2 class="est_estudo_nome">${est_NOMES[codigo]} <small>${contagem}</small></h2>
@@ -545,7 +555,7 @@ function est_blocoEstudo(codigo) {
       <div class="est_estudo_botoes">
         ${principal}
         <button class="est_botao" onclick="est_folhaParei('${codigo}')">Onde parei</button>
-        <button class="est_botao" onclick="est_abrirCartao(null,'${codigo}')">Novo cartão</button>
+        <button class="est_botao" onclick="est_abrirGerar('${codigo}')">Gerar cartões</button>
         ${codigo === "obi" ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=false; est_desenhar()">Fechar</button>` : ""}
       </div>
     </section>`;
@@ -782,7 +792,8 @@ function est_camposOrigem() {
 function est_telaCartao() {
   const r = est_rascunho, ingles = r.estudo === "ingles";
   return `
-    ${r.id ? `<button class="est_voltar" onclick="est_ir('cartoes')">‹ Voltar</button>` : ""}
+    ${r.id ? `<button class="est_voltar" onclick="est_ir('cartoes')">‹ Voltar</button>`
+      : `<button class="est_botao est_botao_contorno est_botao_largo" style="margin-bottom:12px" onclick="est_abrirGerar('${r.estudo}')">✨ Gerar vários de uma vez</button>`}
     <form class="est_cartao" onsubmit="event.preventDefault(); est_salvarCartao()">
       ${r.id ? "" : est_campoChips("estudo", "Cartão de quê?", est_NOMES)}
       ${ingles ? `
@@ -851,6 +862,203 @@ function est_arquivar(id, arquivar) {
 }
 
 /* =========================================================
+   9b. GERAR CARTÕES
+   INGLÊS: a imagem da página vai para o porteiro (a função
+   est_gerar, no Supabase), que pede sugestões à IA do Google.
+   OBI: NÃO usa IA e nada sai do app. Só recorta as suas
+   linhas "pergunta = resposta".
+   Nos dois, nada é guardado antes de você tocar em Guardar.
+   ========================================================= */
+let est_geracao = null;
+let est_pdf = null; // o PDF aberto fica só na memória
+const est_LEITOR_PDF = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/";
+const est_ERROS_GERAR = {
+  login: "Sua entrada venceu. Saia e entre de novo.",
+  sem_chave: "O porteiro está sem a chave. Confira o nome EST_GEMINI_KEY nos Secrets.",
+  chave: "O Google não aceitou o pedido. Confira a chave nos Secrets.",
+  limite: "O limite grátis acabou por agora. Tente mais tarde.",
+  formato: "A IA respondeu de um jeito estranho. Tente de novo.",
+  imagem: "Não consegui usar esta imagem. Tente outra foto.",
+  ia: "A IA está ocupada. Tente daqui a pouco.",
+  nao_instalado: "O porteiro est_gerar ainda não foi instalado no Supabase."
+};
+
+function est_abrirGerar(estudo) {
+  const g = est_geracao;
+  if (!g || g.estudo !== estudo) {
+    const parei = estudo === "ingles" ? /p[áa]g\D*(\d+)/i.exec((est_estudo("ingles") || {}).onde_parei || "") : null;
+    est_geracao = { estudo, etapa: "escolher", imagem: "", pagina: parei ? parei[1] : "", texto: "", data: est_ultimaOrigem.obi.origem_data, erro: "", lista: [] };
+  }
+  est_ir("gerar");
+}
+function est_telaGerar() {
+  const g = est_geracao, marcados = g.lista.filter(c => c.sim).length;
+  const topo = `<button class="est_voltar" onclick="est_ir('inicio')">‹ Voltar</button>
+    <h2 style="margin:0 0 12px;font-size:20px">Gerar cartões de ${est_NOMES[g.estudo]}</h2>`;
+  if (g.etapa === "gerando") return `${topo}<div class="est_vazio"><p style="font-size:40px;margin:0">✨</p><p><strong>Lendo a página…</strong></p><p>Pode levar até um minuto.</p></div>`;
+  if (g.etapa === "conferir") return `${topo}
+    <p>Toque nos que você <strong>não</strong> quer. ${g.estudo === "ingles" ? "A IA pode errar, principalmente na pronúncia." : ""}</p>
+    ${g.lista.map((c, i) => `<button class="est_cartao est_sugestao" aria-pressed="${c.sim}" onclick="est_marcarSugestao(${i})">
+      <span class="est_marca" aria-hidden="true">${c.sim ? "☑" : "☐"}</span>
+      <span><strong>${est_esc(c.pergunta)}</strong>${c.pronuncia ? ` <span class="est_suave">🗣️ ${est_esc(c.pronuncia)}</span>` : ""}
+        <span class="est_passo">${est_esc(c.resposta)}</span>
+        ${c.exemplo ? `<span class="est_detalhes"><em>${est_esc(c.exemplo)}</em></span>` : ""}
+        ${c.repetido ? `<span class="est_detalhes">Você já tem este cartão</span>` : ""}</span></button>`).join("")}
+    ${g.estudo === "ingles" ? `<label class="est_campo"><span>Página da apostila (pode pular)</span>
+      <input class="est_entrada" id="est_gerar_pagina" value="${est_esc(g.pagina)}" oninput="est_geracao.pagina = this.value"></label>` : ""}
+    <button class="est_botao est_botao_largo" ${marcados ? "" : "disabled"} onclick="est_guardarGerados()">${marcados ? `Guardar ${est_quantos(marcados)}` : "Nenhum escolhido"}</button>
+    <div class="est_grupo_botoes"><button class="est_botao est_botao_contorno" onclick="est_geracao.etapa='escolher'; est_desenhar()">Voltar sem guardar</button></div>`;
+  const erro = `<p class="est_erro" role="alert">${est_esc(g.erro)}</p>`;
+  if (g.estudo === "obi") return `${topo}
+    <form class="est_cartao" onsubmit="event.preventDefault(); est_recortar()">
+      <p style="margin-top:0">Passe a limpo assim, uma por linha:<br><strong>pergunta = resposta</strong></p>
+      <label class="est_campo"><span>Suas anotações</span>
+        <textarea class="est_entrada" id="est_gerar_texto" rows="8" oninput="est_geracao.texto = this.value">${est_esc(g.texto)}</textarea></label>
+      <label class="est_campo"><span>Aula de que dia?</span>
+        <input class="est_entrada" id="est_gerar_data" type="date" value="${est_esc(g.data)}" oninput="est_geracao.data = this.value"></label>
+      ${erro}
+      <button class="est_botao est_botao_largo" type="submit">Gerar cartões</button>
+      <p class="est_suave">Aqui não tem IA: o app só recorta o que você escreveu.</p>
+    </form>`;
+  return `${topo}
+    <div class="est_cartao">
+      ${g.imagem ? `<img class="est_previa" src="data:image/jpeg;base64,${g.imagem}" alt="Página escolhida">` : `<p style="margin-top:0">Tire uma foto da página ou escolha um PDF.</p>`}
+      ${est_pdf && g.dePdf ? `<div class="est_linha" style="margin-top:12px">
+        <button class="est_botao est_botao_contorno est_botao_pequeno" aria-label="Página anterior" onclick="est_mudarPagina(est_pdf.pagina - 1)">‹</button>
+        <label>Folha <input class="est_entrada" style="width:80px" type="number" inputmode="numeric" min="1" max="${est_pdf.total}" value="${est_pdf.pagina}" onchange="est_mudarPagina(Number(this.value))"> de ${est_pdf.total}</label>
+        <button class="est_botao est_botao_contorno est_botao_pequeno" aria-label="Próxima página" onclick="est_mudarPagina(est_pdf.pagina + 1)">›</button></div>` : ""}
+      ${erro}
+      ${g.imagem ? `<button class="est_botao est_botao_largo" onclick="est_pedirSugestoes()">✨ Gerar cartões</button>` : ""}
+      <div class="est_grupo_botoes"><label style="display:block">
+        <input class="est_arquivo" id="est_gerar_arquivo" type="file" accept="image/*,application/pdf" onchange="est_escolherArquivo(this.files[0])">
+        <span class="est_botao est_botao_largo ${g.imagem ? "est_botao_contorno" : ""}">${g.imagem ? "Trocar página" : "📷 Foto ou PDF"}</span></label></div>
+      <p class="est_suave">Esta página vai para a IA do Google, que no plano grátis pode usar o conteúdo para melhorar os produtos dela. Envie só inglês, nada pessoal.</p>
+    </div>`;
+}
+
+// ----- Preparar a imagem -----
+function est_paraJpeg(desenho, largura, altura) {
+  const escala = Math.min(1, 1600 / Math.max(largura, altura)); // menor = mais rápido de enviar
+  const tela = document.createElement("canvas");
+  tela.width = Math.round(largura * escala); tela.height = Math.round(altura * escala);
+  const lapis = tela.getContext("2d");
+  lapis.fillStyle = "#fff"; lapis.fillRect(0, 0, tela.width, tela.height);
+  lapis.drawImage(desenho, 0, 0, tela.width, tela.height);
+  return tela.toDataURL("image/jpeg", .82).split(",")[1];
+}
+async function est_escolherArquivo(arquivo) {
+  const g = est_geracao;
+  if (!arquivo) return;
+  g.erro = "";
+  try {
+    if (arquivo.type === "application/pdf" || /\.pdf$/i.test(arquivo.name)) {
+      const leitor = await import(est_LEITOR_PDF + "pdf.min.mjs");
+      leitor.GlobalWorkerOptions.workerSrc = est_LEITOR_PDF + "pdf.worker.min.mjs";
+      const doc = await leitor.getDocument({ data: await arquivo.arrayBuffer(), isEvalSupported: false }).promise;
+      if (est_pdf) est_pdf.doc.destroy();
+      est_pdf = { doc, total: doc.numPages, pagina: 1 };
+      g.dePdf = true;
+      await est_mudarPagina(Math.min(Number(g.pagina) || 1, doc.numPages));
+      return;
+    }
+    const endereco = URL.createObjectURL(arquivo), foto = new Image();
+    try {
+      foto.src = endereco;
+      await foto.decode();
+      g.imagem = est_paraJpeg(foto, foto.naturalWidth, foto.naturalHeight);
+      g.dePdf = false;
+    } finally { URL.revokeObjectURL(endereco); }
+  } catch (e) {
+    console.error("[est] arquivo:", e);
+    g.erro = "Não consegui abrir este arquivo. Tente outra foto ou outro PDF.";
+  }
+  if (est_estado.tela === "gerar" && est_geracao === g) est_desenhar();
+}
+async function est_mudarPagina(numero) {
+  const g = est_geracao, n = Math.min(est_pdf.total, Math.max(1, Math.round(numero) || 1));
+  est_pdf.pagina = n;
+  try {
+    const folha = await est_pdf.doc.getPage(n), tamanho = folha.getViewport({ scale: 1 });
+    const vista = folha.getViewport({ scale: 1600 / Math.max(tamanho.width, tamanho.height) });
+    const tela = document.createElement("canvas");
+    tela.width = Math.round(vista.width); tela.height = Math.round(vista.height);
+    await folha.render({ canvasContext: tela.getContext("2d"), viewport: vista }).promise;
+    if (est_pdf.pagina !== n) return; // você já pediu outra folha
+    g.imagem = est_paraJpeg(tela, tela.width, tela.height);
+    g.pagina = String(n);
+    g.erro = "";
+  } catch (e) { console.error("[est] pdf:", e); g.erro = "Não consegui abrir esta folha."; }
+  if (est_estado.tela === "gerar" && est_geracao === g) est_desenhar();
+}
+
+// ----- Pedir e conferir -----
+function est_prepararLista(cartoes) {
+  const chave = texto => est_semAcento(texto).trim();
+  const vistos = new Set(est_dados.cartoes.filter(c => c.estudo === est_geracao.estudo && !c.arquivado_em).map(c => chave(c.pergunta)));
+  return cartoes.map(c => {
+    const repetido = vistos.has(chave(c.pergunta));
+    vistos.add(chave(c.pergunta));
+    return { ...c, repetido, sim: !repetido, id: crypto.randomUUID(), treino: crypto.randomUUID() };
+  });
+}
+async function est_pedirSugestoes() {
+  const g = est_geracao;
+  if (g.estudo !== "ingles" || g.etapa === "gerando") return; // o Obi nunca passa por aqui
+  g.etapa = "gerando"; g.erro = "";
+  est_desenhar();
+  try {
+    const { data, error } = await est_banco.functions.invoke("est_gerar", { body: { estudo: "ingles", imagem: g.imagem } });
+    if (error) {
+      const resposta = error.context instanceof Response ? error.context : null;
+      const corpo = resposta ? await resposta.json().catch(() => ({})) : {};
+      throw { codigo: corpo.erro || (resposta && resposta.status === 404 ? "nao_instalado" : resposta && resposta.status === 401 ? "login" : "") };
+    }
+    g.lista = est_prepararLista(data.cartoes || []);
+    g.etapa = g.lista.length ? "conferir" : "escolher";
+    if (!g.lista.length) g.erro = "Não achei inglês legível nesta página. Tente uma foto mais de perto.";
+  } catch (e) {
+    console.error("[est] gerar:", e);
+    g.etapa = "escolher";
+    g.erro = est_ERROS_GERAR[e.codigo] || (navigator.onLine ? "Não consegui falar com o porteiro. Tente de novo." : "Sem internet. Tente de novo quando a conexão voltar.");
+  }
+  if (est_estado.tela === "gerar" && est_geracao === g) { est_desenhar(); window.scrollTo(0, 0); }
+}
+// Obi: recorta cada linha no primeiro sinal de igual
+function est_recortar() {
+  const g = est_geracao, linhas = g.texto.split("\n").map(l => l.trim()).filter(Boolean);
+  const cartoes = [], ruins = [];
+  linhas.forEach(l => {
+    const i = l.indexOf("="), pergunta = l.slice(0, i).trim(), resposta = l.slice(i + 1).trim();
+    if (i > 0 && pergunta && resposta) cartoes.push({ pergunta, resposta }); else ruins.push(l);
+  });
+  g.erro = !linhas.length ? "Escreva pelo menos uma linha."
+    : ruins.length ? `Falta o sinal = ou um dos lados em: "${ruins[0].slice(0, 40)}"`
+    : !g.data ? "Falta o dia da aula." : "";
+  if (!g.erro) { g.lista = est_prepararLista(cartoes); g.etapa = "conferir"; }
+  est_desenhar();
+  if (!g.erro) window.scrollTo(0, 0);
+}
+function est_marcarSugestao(i) { est_geracao.lista[i].sim = !est_geracao.lista[i].sim; est_desenhar(); }
+function est_guardarGerados() {
+  const g = est_geracao, escolhidos = g.lista.filter(c => c.sim), pagina = g.pagina.trim();
+  const origem = g.estudo === "obi" ? { origem_tipo: "aula", origem_data: g.data, origem_pagina: null }
+    : { origem_tipo: pagina ? "apostila" : null, origem_data: null, origem_pagina: pagina || null };
+  if (!escolhidos.length) return;
+  est_acao(async () => {
+    const fichas = await est_executar(est_banco.from("est_cartoes").upsert(escolhidos.map(c => ({
+      id: c.id, estudo: g.estudo, pergunta: c.pergunta, resposta: c.resposta, pronuncia: c.pronuncia || null, exemplo: c.exemplo || null, ...origem
+    }))).select());
+    const gavetas = await est_executar(est_banco.from("est_treinos").upsert(escolhidos.map(c => ({ id: c.treino, cartao_id: c.id }))).select());
+    fichas.forEach(l => est_naMesa("est_cartoes", l));
+    gavetas.forEach(l => est_naMesa("est_treinos", l));
+    if (g.estudo === "obi") Object.assign(est_ultimaOrigem.obi, { origem_tipo: "aula", origem_data: g.data });
+    est_geracao = null;
+    est_ir("inicio");
+    est_avisar(escolhidos.length === 1 ? "1 cartão guardado! Aparece amanhã." : `${escolhidos.length} cartões guardados! Aparecem amanhã.`);
+  });
+}
+
+/* =========================================================
    10. MEUS CARTÕES
    ========================================================= */
 function est_telaCartoes() {
@@ -882,7 +1090,7 @@ function est_htmlLista() {
   return `
     <p class="est_suave">${est_quantos(ativos.length)}</p>
     ${lista || `<div class="est_vazio"><p><strong>${busca ? "Nada encontrado." : "Nenhum cartão ainda."}</strong></p>
-      ${busca ? "" : `<button class="est_botao" onclick="est_abrirCartao(null,'${est_estado.filtro}')">Criar o primeiro</button>`}</div>`}
+      ${busca ? "" : `<button class="est_botao" onclick="est_abrirGerar('${est_estado.filtro}')">Gerar os primeiros</button>`}</div>`}
     ${ativos.length > est_estado.mostrar ? `<button class="est_botao est_botao_contorno est_botao_largo" onclick="est_estado.mostrar += 50; est_mostrarLista()">Mostrar mais</button>` : ""}
     ${arquivados.length ? `<details class="est_arquivados"><summary>Arquivados (${arquivados.length})</summary>
       ${arquivados.map(c => `<div class="est_cartao est_linha" style="display:flex"><span>${est_esc(c.pergunta)}</span>
