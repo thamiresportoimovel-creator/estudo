@@ -189,6 +189,8 @@ details.est_mais > summary { cursor: pointer; color: var(--est_azul); font-weigh
 .est_ficha_resposta { font-size: 22px; line-height: 1.35; margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .est_ficha_pronuncia { font-size: 20px; color: var(--est_azul); font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
 .est_ficha_exemplo { margin: 12px 0 0; font-style: italic; overflow-wrap: anywhere; white-space: pre-line; }
+.est_som { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+.est_som_grande { min-height: 88px; min-width: 160px; font-size: 22px; border-radius: 18px; }
 .est_ficha hr { width: 100%; border: 0; border-top: 1px solid var(--est_borda); margin: 18px 0; }
 .est_respostas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
 .est_respostas.est_duas { grid-template-columns: 1fr 1fr; }
@@ -287,6 +289,7 @@ const est_NOMES = { ingles: "Inglês", obi: "Obi" };
 const est_DIAS_DA_CAIXA = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 16, 6: 32 }; // gaveta: dias até voltar
 const est_TAMANHO_RODADA = 10;
 const est_MAXIMO_FOLHAS = 10;   // folhas do PDF por vez
+const est_CAIXA_DO_OUVIR = 3;   // o treino "ouvir" começa quando o "ver" chega aqui
 const est_NOVOS_POR_DIA = 10;   // cartões gerados: quantos começam em cada dia
 const est_ORIGENS = { ingles: { apostila: "Apostila", aula: "Aula" }, obi: { aula: "Aula", pdf: "PDF" } };
 const est_MINUTOS = { 5: "5 min", 10: "10 min", 15: "15 min", 25: "25 min" };
@@ -334,10 +337,24 @@ async function est_carregarTudo() {
   }
   // Se a internet caiu bem no meio de um "guardar", algum cartão pode
   // ter ficado sem gaveta. Aqui ele ganha uma.
-  const comGaveta = new Set(est_dados.treinos.map(t => t.cartao_id));
+  const comGaveta = new Set(est_dados.treinos.filter(t => t.sentido === "ver").map(t => t.cartao_id));
   for (const c of est_dados.cartoes.filter(x => !comGaveta.has(x.id))) {
     await est_gravar("est_treinos", null, { cartao_id: c.id });
   }
+  await est_ligarOuvir();
+}
+// Palavras de inglês que chegaram à gaveta 3 no "ver" ganham a gaveta do
+// "ouvir", que começa na 1 e aparece amanhã. Se falhar, tenta na próxima vez.
+async function est_ligarOuvir() {
+  try {
+    const jaOuve = new Set(est_dados.treinos.filter(t => t.sentido === "ouvir").map(t => t.cartao_id));
+    const prontos = est_dados.treinos.filter(t => t.sentido === "ver" && t.caixa >= est_CAIXA_DO_OUVIR && !jaOuve.has(t.cartao_id)
+      && (c => c && c.estudo === "ingles" && !c.arquivado_em)(est_cartao(t.cartao_id)));
+    if (!prontos.length) return;
+    const novos = await est_executar(est_banco.from("est_treinos")
+      .upsert(prontos.map(t => ({ cartao_id: t.cartao_id, sentido: "ouvir" })), { onConflict: "cartao_id,sentido", ignoreDuplicates: true }).select());
+    novos.forEach(l => est_naMesa("est_treinos", l));
+  } catch (e) { console.error("[est] ouvir:", e); }
 }
 function est_naMesa(tabela, linha) {
   const lista = est_dados[est_LISTA_DA_TABELA[tabela]];
@@ -386,16 +403,21 @@ function est_semAcento(texto) { return String(texto || "").normalize("NFD").repl
 function est_estudo(codigo) { return est_dados.estudos.find(e => e.codigo === codigo); }
 function est_cartao(id) { return est_dados.cartoes.find(c => c.id === id); }
 function est_treino(id) { return est_dados.treinos.find(t => t.id === id); }
-// Por enquanto só existe o sentido "ver". O "ouvir" chega com o áudio.
+// Junta os dois treinos: "ver" (todos) e "ouvir" (só inglês)
 function est_treinosDo(codigo) {
   const ativos = new Set(est_dados.cartoes.filter(c => c.estudo === codigo && !c.arquivado_em).map(c => c.id));
-  return est_dados.treinos.filter(t => t.sentido === "ver" && ativos.has(t.cartao_id))
+  return est_dados.treinos.filter(t => ativos.has(t.cartao_id))
     .sort((a, b) => a.proxima_revisao.localeCompare(b.proxima_revisao) || a.caixa - b.caixa || a.criado_em.localeCompare(b.criado_em));
 }
 // Cartões para hoje: os que venceram, os mais atrasados primeiro
 function est_paraHoje(codigo) {
   const hoje = est_hoje();
-  return est_treinosDo(codigo).filter(t => t.proxima_revisao <= hoje);
+  return est_treinosDo(codigo).filter(t => t.proxima_revisao <= hoje && est_daParaFazer(t));
+}
+// Sem som, os de ouvir esperam
+function est_daParaFazer(t) { return !est_estado.semSom || t.sentido !== "ouvir"; }
+function est_esperandoSom(codigo) {
+  return est_estado.semSom ? est_treinosDo(codigo).filter(t => t.sentido === "ouvir" && t.proxima_revisao <= est_hoje()).length : 0;
 }
 function est_textoOrigem(c) {
   const partes = [];
@@ -431,7 +453,7 @@ async function est_acao(trabalho) {
 /* =========================================================
    5. NAVEGAÇÃO ENTRE TELAS
    ========================================================= */
-const est_estado = { tela: "carregando", obiAberto: false, filtro: "ingles", busca: "", mostrar: 50, email: "", mensagem: "", mais: false };
+const est_estado = { tela: "carregando", semSom: false, obiAberto: false, filtro: "ingles", busca: "", mostrar: 50, email: "", mensagem: "", mais: false };
 const est_TELAS_SEM_BARRA = ["login", "carregando", "erro", "revisar"];
 
 function est_ir(tela) {
@@ -535,7 +557,7 @@ const est_PERGUNTAS_PAREI = {
 };
 function est_blocoEstudo(codigo) {
   const e = est_estudo(codigo), n = est_paraHoje(codigo).length, todos = est_treinosDo(codigo);
-  const contagem = n ? `${est_quantos(n)} hoje` : "em dia";
+  const contagem = n ? `${est_quantos(n)} hoje` : est_esperandoSom(codigo) ? "" : "em dia";
   // O Obi fica fechado até você tocar, por causa do escritório
   if (codigo === "obi" && !est_estado.obiAberto) return `
     <section class="est_estudo">
@@ -553,8 +575,10 @@ function est_blocoEstudo(codigo) {
       <h2 class="est_estudo_nome">${est_NOMES[codigo]} <small>${contagem}</small></h2>
       ${e.proximo_passo ? `<p class="est_estudo_passo">👉 ${est_esc(e.proximo_passo)}</p>` : ""}
       <p class="est_estudo_parei">${e.onde_parei ? `📍 Parei em: ${est_esc(e.onde_parei)}` : "📍 Ainda não anotei onde parei"}</p>
-      ${!n && proxima ? `<p class="est_estudo_parei">Próximos cartões: ${proxima === est_somarDias(est_hoje(), 1) ? "amanhã" : est_dataCurta(proxima)}</p>` : ""}
+      ${!n && proxima > est_hoje() ? `<p class="est_estudo_parei">Próximos cartões: ${proxima === est_somarDias(est_hoje(), 1) ? "amanhã" : est_dataCurta(proxima)}</p>` : ""}
+      ${est_esperandoSom(codigo) ? `<p class="est_estudo_parei">👂 ${est_quantos(est_esperandoSom(codigo))} de ouvir esperando</p>` : ""}
       <div class="est_estudo_botoes">
+        ${est_esperandoSom(codigo) ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_estado.semSom=false; est_desenhar()">🔊 Agora posso ouvir</button>` : ""}
         ${principal}
         <button class="est_botao" onclick="est_folhaParei('${codigo}')">Onde parei</button>
         <button class="est_botao" onclick="est_abrirGerar('${codigo}')">Gerar cartões</button>
@@ -623,8 +647,56 @@ function est_guardarParei(codigo) {
    ========================================================= */
 let est_rodada = null;
 
+/* ----- Voz -----
+   Quem fala é o próprio celular ou computador. Nada toca sozinho:
+   só depois de um toque seu, por causa do escritório. */
+function est_vozInglesa() {
+  const vozes = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+  const inglesas = vozes.filter(v => /^en[-_]/i.test(v.lang));
+  return { sabe: vozes.length > 0, voz: inglesas.find(v => /^en[-_]us/i.test(v.lang)) || inglesas[0] || null };
+}
+if (window.speechSynthesis) speechSynthesis.getVoices(); // acorda a lista de vozes
+let est_fala = null;
+function est_calar() { try { if (window.speechSynthesis && speechSynthesis.speaking) speechSynthesis.cancel(); } catch (e) { /* sem voz */ } }
+function est_falar(cartaoId, campo = "pergunta", devagar = false) {
+  const c = est_cartao(cartaoId), { sabe, voz } = est_vozInglesa();
+  if (!window.speechSynthesis || (sabe && !voz)) return est_avisar("Este aparelho não tem voz em inglês instalada.");
+  est_calar();
+  // "break / recess" vira "break, recess": senão ele leria a barra
+  est_fala = new SpeechSynthesisUtterance(String(c[campo] || "").replace(/\s*[/|]\s*/g, ", ").replace(/[()\[\]]/g, ""));
+  est_fala.lang = voz ? voz.lang : "en-US";
+  if (voz) est_fala.voice = voz;
+  est_fala.rate = devagar ? .55 : .9;
+  est_fala.onerror = e => { if (!["canceled", "interrupted"].includes(e.error)) est_avisar("Não consegui tocar a voz."); };
+  speechSynthesis.speak(est_fala);
+}
+function est_botoesSom(id) {
+  return `<div class="est_som"><button type="button" class="est_botao est_botao_contorno est_botao_pequeno" onclick="est_falar('${id}')">🔊 Ouvir</button>
+    <button type="button" class="est_botao est_botao_contorno est_botao_pequeno" onclick="est_falar('${id}','pergunta',true)">🐢 Devagar</button></div>`;
+}
+// No escritório, sem fone: os de ouvir saem da rodada e esperam no Início
+function est_semSom() {
+  const r = est_rodada, ficam = r.fila.filter(i => est_treino(i.treino).sentido !== "ouvir");
+  est_estado.semSom = true;
+  est_calar();
+  r.total -= r.fila.filter(i => (i.vale || r.livre) && !ficam.includes(i)).length;
+  r.fila = ficam;
+  r.virada = false;
+  if (!r.fila.length && !r.feitos) est_comecarRodada(r.codigo, r.livre); // sobrou algum de ver? Se não, volta ao Início
+  else est_desenhar();
+  est_avisar("Os de ouvir ficam guardados para depois.");
+}
+async function est_sairDaRodada() {
+  est_calar();
+  est_ir("inicio");
+  await est_ligarOuvir();
+}
+
 function est_comecarRodada(codigo, livre = false) {
-  const lista = (livre ? est_treinosDo(codigo) : est_paraHoje(codigo)).slice(0, est_TAMANHO_RODADA);
+  // O mesmo cartão não entra duas vezes na rodada: "ver" entregaria a resposta do "ouvir"
+  const jaFoi = new Set();
+  const lista = (livre ? est_treinosDo(codigo).filter(est_daParaFazer) : est_paraHoje(codigo))
+    .filter(t => !jaFoi.has(t.cartao_id) && jaFoi.add(t.cartao_id)).slice(0, est_TAMANHO_RODADA);
   if (!lista.length) return est_ir("inicio");
   est_rodada = {
     codigo, livre, total: lista.length, feitos: 0, virada: false, ultima: null,
@@ -639,22 +711,25 @@ function est_telaRevisar() {
   if (!r.fila.length) return est_telaFimDaRodada(desfazer);
   const item = r.fila[0], t = est_treino(item.treino), c = est_cartao(t.cartao_id);
   const repetindo = !item.vale && !r.livre;
-  const origem = est_textoOrigem(c);
+  const origem = est_textoOrigem(c), ouvir = t.sentido === "ouvir", ingles = r.codigo === "ingles";
   return `
-    <div class="est_linha"><button class="est_voltar" onclick="est_ir('inicio')">‹ Sair</button>${desfazer}</div>
+    <div class="est_linha"><button class="est_voltar" onclick="est_sairDaRodada()">‹ Sair</button>${desfazer}</div>
     <p class="est_suave" style="margin:0">${repetindo ? `Mais uma vez os que você errou: ${r.fila.length === 1 ? "falta 1" : `faltam ${r.fila.length}`}`
       : `${est_NOMES[r.codigo]}${r.livre ? ", sem valer" : ""}: ${Math.min(r.feitos + 1, r.total)} de ${r.total}`}</p>
     <div class="est_progresso"><div style="width:${Math.round(r.feitos / r.total * 100)}%"></div></div>
     <section class="est_ficha">
-      <h2 class="est_ficha_pergunta">${est_esc(c.pergunta)}</h2>
-      ${r.virada ? `<hr>
+      ${ouvir && !r.virada ? `<div class="est_som"><button class="est_botao est_som_grande" onclick="est_falar('${c.id}')">🔊 Ouvir</button></div>
+        <div class="est_som"><button class="est_botao est_botao_contorno est_botao_pequeno" onclick="est_falar('${c.id}','pergunta',true)">🐢 Devagar</button></div>`
+        : `<h2 class="est_ficha_pergunta">${est_esc(c.pergunta)}</h2>`}
+      ${r.virada ? `${ingles ? est_botoesSom(c.id) : ""}<hr>
         ${c.pronuncia ? `<p class="est_ficha_pronuncia">🗣️ ${est_esc(c.pronuncia)}</p>` : ""}
         <p class="est_ficha_resposta">${est_esc(c.resposta)}</p>
-        ${c.exemplo ? `<p class="est_ficha_exemplo">${est_esc(c.exemplo)}</p>` : ""}
+        ${c.exemplo ? `<p class="est_ficha_exemplo">${est_esc(c.exemplo)}${ingles ? ` <button class="est_voltar" style="padding:0 8px;font-style:normal" aria-label="Ouvir a frase" onclick="est_falar('${c.id}','exemplo')">🔊</button>` : ""}</p>` : ""}
         ${origem ? `<p class="est_suave" style="margin:16px 0 0">${est_esc(origem)}</p>` : ""}`
-      : `<p class="est_suave" style="margin:16px 0 0">Tente lembrar${r.codigo === "ingles" ? " o significado e como se fala" : ""} antes de ver.</p>`}
+      : `<p class="est_suave" style="margin:16px 0 0">${ouvir ? "Ouça e tente lembrar qual é a palavra e o que significa." : `Tente lembrar${ingles ? " o significado e como se fala" : ""} antes de ver.`}</p>`}
     </section>
-    ${!r.virada ? `<div class="est_grupo_botoes"><button class="est_botao" style="min-height:56px" onclick="est_virar()">Mostrar resposta</button></div>`
+    ${!r.virada ? `<div class="est_grupo_botoes"><button class="est_botao" style="min-height:56px" onclick="est_virar()">Mostrar resposta</button>
+      ${ouvir ? `<button class="est_voltar" onclick="est_semSom()">Estou sem som agora</button>` : ""}</div>`
     : item.vale ? `<div class="est_respostas">${[["errei", "Errei"], ["dificil", "Difícil"], ["facil", "Fácil"]].map(([v, nome]) =>
         `<button class="est_${v}" onclick="est_responder('${v}')">${nome}<small>${est_textoVolta(est_DIAS_DA_CAIXA[est_proximaCaixa(t.caixa, v)])}</small></button>`).join("")}</div>`
     : `<div class="est_respostas est_duas">
@@ -664,6 +739,7 @@ function est_telaRevisar() {
 function est_virar() { est_rodada.virada = true; est_desenhar(); }
 
 function est_responder(resposta) {
+  est_calar();
   const r = est_rodada, item = r.fila[0], t = est_treino(item.treino);
   const caixa = est_proximaCaixa(t.caixa, resposta);
   const proxima = est_somarDias(est_hoje(), est_DIAS_DA_CAIXA[caixa]);
@@ -687,6 +763,7 @@ function est_responder(resposta) {
 }
 // Repetição dos errados (e treino sem valer): não grava nada
 function est_repetir(lembrou) {
+  est_calar();
   const r = est_rodada, item = r.fila.shift();
   if (!lembrou) r.fila.push(item);
   else if (r.livre) r.feitos++;
@@ -720,15 +797,17 @@ function est_telaFimDaRodada(desfazer) {
       <p>${r.livre ? "Este treino não mudou as gavetas." : resumo}</p>
       <div class="est_grupo_botoes">
         ${faltam ? `<button class="est_botao est_botao_contorno" onclick="est_comecarRodada('${r.codigo}')">Mais uma rodada (${est_quantos(Math.min(faltam, est_TAMANHO_RODADA))})</button>` : ""}
-        <button class="est_botao" onclick="est_ir('inicio')">${faltam ? "Parar por aqui" : "Voltar ao início"}</button>
+        <button class="est_botao" onclick="est_sairDaRodada()">${faltam ? "Parar por aqui" : "Voltar ao início"}</button>
       </div>
     </div>`;
 }
-// No computador: espaço mostra a resposta; 1, 2 e 3 respondem
+// No computador: espaço mostra a resposta; 1, 2 e 3 respondem; O = ouvir
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") return est_fecharFolha();
   if (est_estado.tela !== "revisar" || !est_rodada.fila.length || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === " " && !est_rodada.virada && e.target.tagName !== "BUTTON") { e.preventDefault(); return est_virar(); }
+  const daVez = est_treino(est_rodada.fila[0].treino);
+  if (e.key.toLowerCase() === "o" && est_rodada.codigo === "ingles" && (est_rodada.virada || daVez.sentido === "ouvir")) return est_falar(daVez.cartao_id);
   if (!est_rodada.virada || est_ocupado) return;
   if (est_rodada.fila[0].vale) {
     const resposta = { 1: "errei", 2: "dificil", 3: "facil" }[e.key];
@@ -802,6 +881,7 @@ function est_telaCartao() {
         ${est_campoTexto("pergunta", "Palavra ou expressão", "throw")}
         ${est_campoTexto("resposta", "O que significa?", "jogar")}
         ${est_campoTexto("pronuncia", "Como se fala, do seu jeito", "trôu")}
+        ${r.id ? `<div style="margin:-8px 0 12px">${est_botoesSom(r.id).replace('class="est_som"', 'class="est_som" style="justify-content:flex-start"')}</div>` : ""}
         <details class="est_mais" ${est_estado.mais ? "open" : ""} ontoggle="est_estado.mais = this.open">
           <summary>Mais detalhes (pode pular)</summary>
           ${est_campoTexto("exemplo", "Frase de exemplo", "Throw me the ball.")}
@@ -1105,7 +1185,7 @@ function est_marcarTodos(sim) { est_geracao.lista.forEach(c => { c.sim = sim; })
 // Assim, muitas folhas de uma vez não viram uma montanha no dia seguinte.
 function est_espalhar(codigo, quantos) {
   const porDia = {}, dias = [];
-  est_treinosDo(codigo).filter(t => t.caixa === 1).forEach(t => { porDia[t.proxima_revisao] = (porDia[t.proxima_revisao] || 0) + 1; });
+  est_treinosDo(codigo).filter(t => t.caixa === 1 && t.sentido === "ver").forEach(t => { porDia[t.proxima_revisao] = (porDia[t.proxima_revisao] || 0) + 1; });
   let dia = est_somarDias(est_hoje(), 1);
   while (dias.length < quantos) {
     if ((porDia[dia] || 0) < est_NOVOS_POR_DIA) { porDia[dia] = (porDia[dia] || 0) + 1; dias.push(dia); }
@@ -1156,13 +1236,16 @@ function est_htmlLista() {
     .sort((a, b) => b.criado_em.localeCompare(a.criado_em));
   const ativos = achados.filter(c => !c.arquivado_em), arquivados = achados.filter(c => c.arquivado_em);
   const gavetas = new Map(est_dados.treinos.filter(t => t.sentido === "ver").map(t => [t.cartao_id, t]));
+  const orelhas = new Map(est_dados.treinos.filter(t => t.sentido === "ouvir").map(t => [t.cartao_id, t]));
   const hoje = est_hoje();
+  const quando = t => `Gaveta ${t.caixa} de 6 · ${t.proxima_revisao <= hoje ? "para hoje" : `volta em ${est_dataCurta(t.proxima_revisao)}`}`;
   const lista = ativos.slice(0, est_estado.mostrar).map(c => {
-    const t = gavetas.get(c.id);
+    const t = gavetas.get(c.id), o = orelhas.get(c.id);
     return `<button class="est_cartao" onclick="est_abrirCartao('${c.id}')">
       <strong>${est_esc(c.pergunta)}</strong>
       <span class="est_passo">${est_esc(c.resposta)}</span>
-      ${t ? `<span class="est_detalhes">Gaveta ${t.caixa} de 6 · ${t.proxima_revisao <= hoje ? "para hoje" : `volta em ${est_dataCurta(t.proxima_revisao)}`}</span>` : ""}
+      ${t ? `<span class="est_detalhes">${o ? "👁️ " : ""}${quando(t)}</span>` : ""}
+      ${o ? `<span class="est_detalhes" style="margin-top:0">👂 ${quando(o)}</span>` : ""}
     </button>`;
   }).join("");
   return `
