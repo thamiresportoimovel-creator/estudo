@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Estudo</title>
+
+<!-- Etiqueta do app: nome, cor e ícone na tela inicial do celular -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1E3A8A">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Estudo">
+
+<style>
+/* =========================================================
+   1. CORES (as mesmas da Costura e do Planejador, com est_)
+   Para trocar uma cor, troque só aqui.
+   ========================================================= */
+:root {
+  --est_fundo: #F3F6FC;
+  --est_cartao: #FFFFFF;
+  --est_texto: #0E1A33;
+  --est_suave: #5A6A86;
+  --est_borda: #DDE4F0;
+  --est_azul: #1D4ED8;
+  --est_azul_forte: #1E3A8A;
+  --est_azul_claro: #E3EBFB;
+  --est_botao: #1D4ED8;
+  --est_amarelo: #FFE81A;
+  --est_texto_no_amarelo: #1F1A00;
+  --est_verde: #15803D;
+  --est_vermelho: #B91C1C;
+  --est_aviso_fundo: #0E1A33;
+}
+/* Tema escuro: automático (segue o celular) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-est-tema="claro"]) {
+    --est_fundo: #0A1324; --est_cartao: #121F38; --est_texto: #E7EEFA;
+    --est_suave: #9AABC8; --est_borda: #24355A; --est_azul: #7FB0FF;
+    --est_azul_claro: #1A2D52; --est_botao: #2563EB;
+    --est_verde: #4ADE80; --est_vermelho: #F87171; --est_aviso_fundo: #2E4673;
+  }
+}
+/* Tema escuro escolhido à mão */
+:root[data-est-tema="escuro"] {
+  --est_fundo: #0A1324; --est_cartao: #121F38; --est_texto: #E7EEFA;
+  --est_suave: #9AABC8; --est_borda: #24355A; --est_azul: #7FB0FF;
+  --est_azul_claro: #1A2D52; --est_botao: #2563EB;
+  --est_verde: #4ADE80; --est_vermelho: #F87171; --est_aviso_fundo: #2E4673;
+}
+
+/* =========================================================
+   2. ESTRUTURA DA PÁGINA
+   ========================================================= */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px; line-height: 1.4;
+  background: var(--est_fundo); color: var(--est_texto);
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button:focus-visible, summary:focus-visible { outline: 3px solid var(--est_azul); outline-offset: 2px; }
+
+.est_topo {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  background: var(--est_azul_forte); color: #fff;
+}
+.est_topo h1 { margin: 0; font-size: 20px; }
+.est_topo h1 span { color: var(--est_amarelo); }
+.est_botao_tema {
+  border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff;
+  border-radius: 999px; padding: 6px 12px; font-size: 14px; cursor: pointer;
+}
+.est_offline {
+  display: none; background: var(--est_amarelo); color: var(--est_texto_no_amarelo);
+  text-align: center; padding: 8px 12px; font-size: 14px; font-weight: 600;
+}
+.est_offline.est_visivel { display: block; }
+.est_tela {
+  max-width: 640px; margin: 0 auto;
+  padding: 16px 16px calc(96px + env(safe-area-inset-bottom));
+}
+.est_barra {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  display: flex; justify-content: center;
+  background: var(--est_cartao); border-top: 1px solid var(--est_borda);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.est_barra button {
+  flex: 1; max-width: 200px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  border: 0; border-top: 3px solid transparent; background: transparent;
+  padding: 10px 0 12px; color: var(--est_suave); font-size: 13px; cursor: pointer;
+}
+.est_barra .est_icone_barra { font-size: 22px; line-height: 1; }
+.est_barra button.est_ativo { color: var(--est_azul); font-weight: 600; border-top-color: var(--est_amarelo); }
+body.est_sem_barra .est_barra { display: none; }
+
+/* =========================================================
+   3. PEÇAS REUTILIZÁVEIS (cartões, botões, etiquetas)
+   ========================================================= */
+.est_titulo_secao {
+  font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--est_suave); margin: 24px 4px 8px;
+}
+.est_cartao {
+  display: block; width: 100%; text-align: left;
+  background: var(--est_cartao); border: 1px solid var(--est_borda);
+  border-radius: 14px; padding: 14px 16px; margin-bottom: 10px;
+}
+button.est_cartao { cursor: pointer; }
+button.est_cartao:active { background: var(--est_azul_claro); }
+.est_cartao strong { font-size: 17px; overflow-wrap: anywhere; }
+.est_passo { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.est_suave { color: var(--est_suave); font-size: 14px; }
+.est_detalhes { display: block; margin-top: 6px; color: var(--est_suave); font-size: 14px; }
+.est_botao {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 10px 16px; border-radius: 12px;
+  border: 0; background: var(--est_botao); color: #fff; font-weight: 600; cursor: pointer;
+}
+.est_botao:active { filter: brightness(.92); }
+.est_botao_largo { width: 100%; }
+.est_botao_contorno { background: transparent; color: var(--est_azul); border: 1.5px solid var(--est_azul); }
+.est_botao_pequeno { min-height: 40px; padding: 6px 12px; font-size: 14px; }
+.est_voltar { border: 0; background: none; color: var(--est_azul); font-weight: 600; min-height: 44px; padding: 0 12px 0 0; cursor: pointer; }
+.est_linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.est_linha > span { min-width: 0; overflow-wrap: anywhere; }
+.est_vazio { text-align: center; padding: 32px 16px; color: var(--est_suave); }
+.est_grupo_botoes { display: grid; gap: 10px; margin-top: 16px; }
+.est_arquivados summary { cursor: pointer; padding: 12px 4px; color: var(--est_suave); font-weight: 600; }
+
+/* =========================================================
+   4. FORMULÁRIOS
+   ========================================================= */
+.est_campo { display: block; margin: 0 0 16px; border: 0; padding: 0; min-width: 0; }
+.est_campo > span, .est_campo > legend { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.est_entrada {
+  width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px;
+  border: 1.5px solid var(--est_borda); background: var(--est_cartao); color: var(--est_texto);
+}
+textarea.est_entrada { min-height: 88px; resize: vertical; }
+.est_entrada:focus { outline: none; border-color: var(--est_azul); }
+.est_chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.est_chip {
+  border: 1.5px solid var(--est_azul); background: transparent; color: var(--est_azul);
+  border-radius: 999px; min-height: 44px; padding: 8px 14px; font-weight: 600; cursor: pointer;
+}
+.est_chip.est_escolhido { background: var(--est_botao); border-color: var(--est_botao); color: #fff; }
+.est_erro { color: var(--est_vermelho); font-weight: 600; margin: 10px 0 0; min-height: 1.4em; }
+details.est_mais { margin: 0 0 4px; }
+details.est_mais > summary { cursor: pointer; color: var(--est_azul); font-weight: 600; padding: 12px 0; }
+
+/* =========================================================
+   5. INÍCIO: um bloco azul para cada estudo
+   ========================================================= */
+.est_estudo {
+  background: #1E3A8A; color: #fff; border-radius: 18px; padding: 18px;
+  border-left: 6px solid var(--est_amarelo); margin: 0 0 14px;
+}
+.est_estudo_nome { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; font-weight: 700; margin: 0; }
+.est_estudo_nome small { font-size: 14px; font-weight: 600; opacity: .9; }
+.est_estudo_passo { font-size: 22px; font-weight: 700; line-height: 1.25; margin: 8px 0 0; overflow-wrap: anywhere; }
+.est_estudo_parei { margin: 8px 0 0; overflow-wrap: anywhere; }
+.est_estudo_botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.est_estudo .est_botao { background: transparent; border: 1.5px solid rgba(255,255,255,.6); }
+.est_estudo .est_botao_principal { grid-column: 1 / -1; background: var(--est_amarelo); border-color: var(--est_amarelo); color: var(--est_texto_no_amarelo); }
+.est_estudo button:focus-visible { outline-color: #fff; }
+
+/* =========================================================
+   6. REVISAR: só o cartão, mais nada
+   ========================================================= */
+.est_progresso { height: 8px; border-radius: 999px; background: var(--est_borda); overflow: hidden; margin: 4px 0 16px; }
+.est_progresso div { height: 100%; background: var(--est_botao); }
+.est_ficha {
+  background: var(--est_cartao); border: 1px solid var(--est_borda); border-radius: 18px;
+  min-height: 260px; padding: 24px 18px; text-align: center;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.est_ficha_pergunta { font-size: 28px; font-weight: 700; line-height: 1.25; margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.est_ficha_resposta { font-size: 22px; line-height: 1.35; margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.est_ficha_pronuncia { font-size: 20px; color: var(--est_azul); font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
+.est_ficha_exemplo { margin: 12px 0 0; font-style: italic; overflow-wrap: anywhere; white-space: pre-line; }
+.est_ficha hr { width: 100%; border: 0; border-top: 1px solid var(--est_borda); margin: 18px 0; }
+.est_respostas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+.est_respostas.est_duas { grid-template-columns: 1fr 1fr; }
+.est_respostas button {
+  min-height: 68px; padding: 8px 4px; border-radius: 14px; border: 2px solid currentColor;
+  background: var(--est_cartao); font-weight: 700; cursor: pointer;
+}
+.est_respostas small { display: block; font-weight: 400; font-size: 13px; color: var(--est_suave); }
+.est_errei { color: var(--est_vermelho); }
+.est_dificil { color: var(--est_azul); }
+.est_facil { color: var(--est_verde); }
+
+/* =========================================================
+   7. FOLHA, AVISO RÁPIDO E ENTRAR
+   ========================================================= */
+.est_fundo_folha {
+  position: fixed; inset: 0; z-index: 20; display: none;
+  background: rgba(5, 12, 30, .5); align-items: flex-end; justify-content: center;
+}
+.est_fundo_folha.est_visivel { display: flex; }
+.est_folha {
+  width: 100%; max-width: 560px; max-height: 90vh; overflow: auto; background: var(--est_cartao);
+  border-radius: 18px 18px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+  border-top: 5px solid var(--est_amarelo);
+}
+.est_folha h2 { font-size: 18px; margin: 0 0 14px; }
+.est_aviso {
+  position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 30;
+  transform: translateX(-50%); opacity: 0; visibility: hidden; transition: opacity .2s;
+  display: flex; align-items: center; gap: 14px;
+  background: var(--est_aviso_fundo); color: #fff; border-radius: 12px; padding: 12px 16px;
+  width: calc(100% - 32px); max-width: 480px; font-size: 15px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+}
+.est_aviso.est_visivel { opacity: 1; visibility: visible; }
+.est_aviso span { flex: 1; }
+.est_aviso button { border: 0; background: none; color: var(--est_amarelo); font-weight: 700; cursor: pointer; padding: 4px; }
+body.est_salvando .est_tela button { opacity: .7; }
+.est_login { max-width: 400px; margin: 24px auto 0; }
+.est_login h2 { text-align: center; margin: 12px 0 16px; }
+.est_login img { display: block; width: 72px; height: 72px; border-radius: 18px; margin: 0 auto; }
+</style>
+</head>
+<body>
+
+<header class="est_topo">
+  <h1>Estud<span>o</span></h1>
+  <button class="est_botao_tema" id="est_botao_tema" onclick="est_trocarTema()">🌓 Automático</button>
+</header>
+<div class="est_offline" id="est_offline">Sem internet: tente de novo quando a conexão voltar</div>
+
+<!-- Aqui dentro o JavaScript desenha a tela atual -->
+<main class="est_tela" id="est_tela"></main>
+
+<nav class="est_barra">
+  <button id="est_nav_inicio" onclick="est_ir('inicio')"><span class="est_icone_barra">🏠</span>Início</button>
+  <button id="est_nav_novo" onclick="est_abrirCartao()"><span class="est_icone_barra">➕</span>Novo cartão</button>
+  <button id="est_nav_cartoes" onclick="est_ir('cartoes')"><span class="est_icone_barra">🗂️</span>Meus cartões</button>
+</nav>
+
+<div class="est_aviso" id="est_aviso" role="status"><span id="est_aviso_texto"></span><button id="est_aviso_desfazer">Desfazer</button></div>
+
+<!-- Perguntas rápidas (sobem de baixo) -->
+<div class="est_fundo_folha" id="est_folha" onclick="if(event.target===this)est_fecharFolha()"></div>
+
+<!-- Biblioteca oficial do Supabase: a "ponte" entre o app e o banco -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<script>
+"use strict";
+
+/* =========================================================
+   0. LIGAÇÃO COM O SUPABASE (o mesmo dos outros dois sistemas)
+   Estes dois valores são PÚBLICOS: podem ficar aqui.
+   Quem protege os dados são as regras de segurança (RLS).
+   A chave secreta (secret / service_role) NUNCA vem para cá.
+   NENHUM conteúdo de cartão deve ser escrito neste arquivo:
+   qualquer pessoa pode ver o código do site.
+   ========================================================= */
+const est_SUPABASE_URL = "https://tvkpgfmpfkwhnfvofusd.supabase.co";
+const est_SUPABASE_CHAVE = "sb_publishable_hhJlrHpNXVbSAopHQ4oAQQ_gpbEJLQM";
+let est_banco = null;
+
+/* =========================================================
+   1. AS REGRAS DO ESTUDO
+   ========================================================= */
+const est_NOMES = { ingles: "Inglês", obi: "Obi" };
+const est_DIAS_DA_CAIXA = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 16, 6: 32 }; // gaveta: dias até voltar
+const est_TAMANHO_RODADA = 10;
+const est_ORIGENS = { ingles: { apostila: "Apostila", aula: "Aula" }, obi: { aula: "Aula", pdf: "PDF" } };
+const est_MINUTOS = { 5: "5 min", 10: "10 min", 15: "15 min", 25: "25 min" };
+
+// O coração das caixinhas: para qual gaveta o cartão vai?
+function est_proximaCaixa(caixa, resposta) {
+  if (resposta === "errei") return 1;                    // volta para a primeira
+  if (resposta === "facil") return Math.min(caixa + 1, 6); // avança uma
+  return caixa;                                          // difícil: fica onde está
+}
+
+/* =========================================================
+   2. DADOS
+   Ao entrar, o app traz tudo do banco para a "mesa"
+   (est_dados). As telas leem da mesa, que é rápido.
+   Cada mudança é gravada primeiro no banco; só depois que
+   ele confirma, a mesa é atualizada.
+   ========================================================= */
+const est_dados = { estudos: [], cartoes: [], treinos: [] };
+const est_LISTA_DA_TABELA = { est_estudos: "estudos", est_cartoes: "cartoes", est_treinos: "treinos" };
+
+async function est_executar(consulta) {
+  const { data, error } = await consulta;
+  if (error) throw error;
+  return data;
+}
+// O Supabase entrega no máximo 1000 linhas por pedido.
+// Aqui o app pede de 1000 em 1000 até acabar.
+async function est_lerTudo(tabela) {
+  const linhas = [];
+  for (let de = 0; ; de += 1000) {
+    const pagina = await est_executar(est_banco.from(tabela).select("*").order("id").range(de, de + 999));
+    linhas.push(...pagina);
+    if (pagina.length < 1000) return linhas;
+  }
+}
+async function est_carregarTudo() {
+  const [estudos, cartoes, treinos] = await Promise.all([
+    est_lerTudo("est_estudos"), est_lerTudo("est_cartoes"), est_lerTudo("est_treinos")
+  ]);
+  Object.assign(est_dados, { estudos, cartoes, treinos });
+  // Primeiro login: cria as divisórias que faltam
+  for (const codigo of Object.keys(est_NOMES)) {
+    if (!est_estudo(codigo)) await est_gravar("est_estudos", null, { codigo });
+  }
+  // Se a internet caiu bem no meio de um "guardar", algum cartão pode
+  // ter ficado sem gaveta. Aqui ele ganha uma.
+  const comGaveta = new Set(est_dados.treinos.map(t => t.cartao_id));
+  for (const c of est_dados.cartoes.filter(x => !comGaveta.has(x.id))) {
+    await est_gravar("est_treinos", null, { cartao_id: c.id });
+  }
+}
+function est_naMesa(tabela, linha) {
+  const lista = est_dados[est_LISTA_DA_TABELA[tabela]];
+  const i = lista.findIndex(l => l.id === linha.id);
+  if (i >= 0) lista[i] = linha; else lista.push(linha);
+}
+// Sem id: cria uma linha nova. Com id: altera a linha que já existe.
+async function est_gravar(tabela, id, campos) {
+  const pedido = id
+    ? est_banco.from(tabela).update(campos).eq("id", id).select()
+    : est_banco.from(tabela).insert([campos]).select();
+  const linhas = await est_executar(pedido);
+  if (!linhas || !linhas.length) throw new Error("O banco não devolveu a linha gravada");
+  if (est_LISTA_DA_TABELA[tabela]) est_naMesa(tabela, linhas[0]);
+  return linhas[0];
+}
+// Cria com um número (id) escolhido aqui. Se a internet falhar e você
+// tocar de novo, o número é o mesmo: não nasce uma cópia.
+async function est_criar(tabela, campos) {
+  const linhas = await est_executar(est_banco.from(tabela).upsert([campos]).select());
+  if (!linhas || !linhas.length) throw new Error("O banco não devolveu a linha gravada");
+  return linhas[0];
+}
+
+/* =========================================================
+   3. AJUDANTES
+   ========================================================= */
+// Protege contra textos que poderiam virar código na tela
+function est_esc(texto) {
+  return String(texto ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// Hoje, sempre pelo relógio de São Paulo: "2026-12-23"
+function est_hoje() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function est_somarDias(data, dias) {
+  const d = new Date(data + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+function est_dataCurta(data) { const [, m, d] = data.split("-"); return `${d}/${m}`; }
+function est_textoVolta(dias) { return dias <= 1 ? "amanhã" : `em ${dias} dias`; }
+function est_quantos(n) { return n === 1 ? "1 cartão" : `${n} cartões`; }
+function est_semAcento(texto) { return String(texto || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+
+function est_estudo(codigo) { return est_dados.estudos.find(e => e.codigo === codigo); }
+function est_cartao(id) { return est_dados.cartoes.find(c => c.id === id); }
+function est_treino(id) { return est_dados.treinos.find(t => t.id === id); }
+// Por enquanto só existe o sentido "ver". O "ouvir" chega com o áudio.
+function est_treinosDo(codigo) {
+  const ativos = new Set(est_dados.cartoes.filter(c => c.estudo === codigo && !c.arquivado_em).map(c => c.id));
+  return est_dados.treinos.filter(t => t.sentido === "ver" && ativos.has(t.cartao_id))
+    .sort((a, b) => a.proxima_revisao.localeCompare(b.proxima_revisao) || a.caixa - b.caixa || a.criado_em.localeCompare(b.criado_em));
+}
+// Cartões para hoje: os que venceram, os mais atrasados primeiro
+function est_paraHoje(codigo) {
+  const hoje = est_hoje();
+  return est_treinosDo(codigo).filter(t => t.proxima_revisao <= hoje);
+}
+function est_textoOrigem(c) {
+  const partes = [];
+  if (c.origem_tipo === "aula") partes.push(c.origem_data ? `Aula de ${est_dataCurta(c.origem_data)}/${c.origem_data.slice(0, 4)}` : "Aula");
+  if (c.origem_tipo === "pdf") partes.push(`PDF ${c.origem_nome || ""}`.trim());
+  if (c.origem_tipo === "apostila") partes.push("Apostila");
+  if (c.origem_tipo !== "aula" && c.origem_pagina) partes.push(`pág. ${c.origem_pagina}`);
+  return partes.join(", ");
+}
+
+/* =========================================================
+   4. AÇÕES
+   Toda ação passa por est_acao, que não deixa um toque duplo
+   salvar duas vezes e avisa se der erro. O que você digitou
+   continua na tela, para tentar de novo.
+   ========================================================= */
+let est_ocupado = false;
+async function est_acao(trabalho) {
+  if (est_ocupado) return;
+  est_ocupado = true;
+  document.body.classList.add("est_salvando");
+  try {
+    await trabalho();
+  } catch (erro) {
+    console.error("[est] erro:", erro);
+    est_avisar(navigator.onLine ? "Não consegui salvar. Tente de novo." : "Sem internet: nada foi salvo.");
+  } finally {
+    est_ocupado = false;
+    document.body.classList.remove("est_salvando");
+  }
+}
+
+/* =========================================================
+   5. NAVEGAÇÃO ENTRE TELAS
+   ========================================================= */
+const est_estado = { tela: "carregando", obiAberto: false, filtro: "ingles", busca: "", mostrar: 50, email: "", mensagem: "", mais: false };
+const est_TELAS_SEM_BARRA = ["login", "carregando", "erro", "revisar"];
+
+function est_ir(tela) {
+  est_estado.tela = tela;
+  est_desenhar();
+  window.scrollTo(0, 0);
+}
+function est_desenhar() {
+  const telas = {
+    login: est_telaLogin, carregando: est_telaCarregando, erro: est_telaErro,
+    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao
+  };
+  const tela = est_estado.tela;
+  document.body.classList.toggle("est_sem_barra", est_TELAS_SEM_BARRA.includes(tela));
+  document.getElementById("est_tela").innerHTML = telas[tela]();
+  document.getElementById("est_nav_inicio").classList.toggle("est_ativo", tela === "inicio");
+  document.getElementById("est_nav_novo").classList.toggle("est_ativo", tela === "cartao" && !est_rascunho.id);
+  document.getElementById("est_nav_cartoes").classList.toggle("est_ativo", tela === "cartoes" || (tela === "cartao" && !!est_rascunho.id));
+}
+
+/* =========================================================
+   6. ENTRAR E SAIR (a mesma conta dos outros sistemas)
+   ========================================================= */
+function est_telaLogin() {
+  return `
+    <section class="est_login">
+      <img src="icone-192.png" alt="">
+      <h2>Entrar no Estudo</h2>
+      <form class="est_cartao" onsubmit="event.preventDefault(); est_entrar()">
+        <label class="est_campo"><span>E-mail</span>
+          <input class="est_entrada" id="est_login_email" type="email" autocomplete="username" required value="${est_esc(est_estado.email)}"></label>
+        <label class="est_campo"><span>Senha</span>
+          <input class="est_entrada" id="est_login_senha" type="password" autocomplete="current-password" required></label>
+        <button class="est_botao est_botao_largo" id="est_login_botao" type="submit">Entrar</button>
+        <p class="est_erro" role="alert">${est_esc(est_estado.mensagem)}</p>
+      </form>
+      <p class="est_suave" style="text-align:center">É a mesma conta da Costura e do Planejador.</p>
+    </section>`;
+}
+async function est_entrar() {
+  const email = document.getElementById("est_login_email").value.trim();
+  const senha = document.getElementById("est_login_senha").value;
+  const botao = document.getElementById("est_login_botao");
+  est_estado.email = email;
+  botao.disabled = true;
+  botao.textContent = "Entrando…";
+  const { error } = await est_banco.auth.signInWithPassword({ email, password: senha });
+  if (error) {
+    est_estado.mensagem = !navigator.onLine ? "Sem internet. Tente de novo quando a conexão voltar."
+      : /invalid/i.test(error.message) ? "E-mail ou senha incorretos."
+      : "Não consegui entrar. Tente de novo.";
+    est_desenhar();
+    return;
+  }
+  est_estado.mensagem = "";
+  await est_iniciarSessao();
+}
+// Tira tudo da tela e da memória
+function est_limpar() {
+  Object.assign(est_dados, { estudos: [], cartoes: [], treinos: [] });
+  Object.assign(est_estado, { obiAberto: false, filtro: "ingles", busca: "" });
+  est_rodada = null;
+  est_rascunho = {};
+  est_fecharFolha();
+  est_ir("login");
+}
+async function est_sair() {
+  // "local" = sai só neste aparelho (os outros continuam conectados)
+  try { await est_banco.auth.signOut({ scope: "local" }); } catch (e) { /* segue para a tela de entrar */ }
+  est_limpar();
+}
+async function est_iniciarSessao() {
+  est_ir("carregando");
+  try {
+    await est_carregarTudo();
+    est_ir("inicio");
+  } catch (erro) {
+    console.error("[est] carregar:", erro);
+    est_ir("erro");
+  }
+}
+function est_telaCarregando() { return `<div class="est_vazio" style="padding-top:80px">Carregando…</div>`; }
+function est_telaErro() {
+  return `<div class="est_vazio" style="padding-top:60px">
+      <p><strong>${navigator.onLine ? "Não consegui buscar seus dados." : "Sem internet."}</strong></p>
+      <div class="est_grupo_botoes">
+        <button class="est_botao" onclick="est_comecar()">Tentar de novo</button>
+        ${est_banco ? `<button class="est_botao est_botao_contorno" onclick="est_sair()">Sair e entrar de novo</button>` : ""}
+      </div>
+    </div>`;
+}
+
+/* =========================================================
+   7. TELA INÍCIO
+   ========================================================= */
+// O que muda de um estudo para o outro nas perguntas do "onde parei"
+const est_PERGUNTAS_PAREI = {
+  ingles: { parei: "Onde parei na apostila?", exemploParei: "pág. 34, exercício 5", passo: "Qual o próximo passo, bem pequeno?", exemploPasso: "Fazer só o exercício 5" },
+  obi: { parei: "Qual a última aula que passei a limpo?", exemploParei: "Aula do dia 20/12", passo: "O que falta revisar?", exemploPasso: "Reler a última página do caderno" }
+};
+function est_blocoEstudo(codigo) {
+  const e = est_estudo(codigo), n = est_paraHoje(codigo).length, todos = est_treinosDo(codigo);
+  const contagem = n ? `${est_quantos(n)} hoje` : "em dia";
+  // O Obi fica fechado até você tocar, por causa do escritório
+  if (codigo === "obi" && !est_estado.obiAberto) return `
+    <section class="est_estudo">
+      <h2 class="est_estudo_nome">Obi <small>${contagem}</small></h2>
+      <div class="est_estudo_botoes"><button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=true; est_desenhar()">Abrir</button></div>
+    </section>`;
+  const proxima = todos.length ? todos[0].proxima_revisao : "";
+  const principal = n
+    ? `<button class="est_botao est_botao_principal" onclick="est_comecarRodada('${codigo}')">Revisar ${est_quantos(Math.min(n, est_TAMANHO_RODADA))}</button>`
+    : todos.length
+      ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_comecarRodada('${codigo}', true)">Treinar sem valer</button>`
+      : `<button class="est_botao est_botao_principal" onclick="est_abrirCartao(null,'${codigo}')">Criar o primeiro cartão</button>`;
+  return `
+    <section class="est_estudo">
+      <h2 class="est_estudo_nome">${est_NOMES[codigo]} <small>${contagem}</small></h2>
+      ${e.proximo_passo ? `<p class="est_estudo_passo">👉 ${est_esc(e.proximo_passo)}</p>` : ""}
+      <p class="est_estudo_parei">${e.onde_parei ? `📍 Parei em: ${est_esc(e.onde_parei)}` : "📍 Ainda não anotei onde parei"}</p>
+      ${!n && proxima ? `<p class="est_estudo_parei">Próximos cartões: ${proxima === est_somarDias(est_hoje(), 1) ? "amanhã" : est_dataCurta(proxima)}</p>` : ""}
+      <div class="est_estudo_botoes">
+        ${principal}
+        <button class="est_botao" onclick="est_folhaParei('${codigo}')">Onde parei</button>
+        <button class="est_botao" onclick="est_abrirCartao(null,'${codigo}')">Novo cartão</button>
+        ${codigo === "obi" ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=false; est_desenhar()">Fechar</button>` : ""}
+      </div>
+    </section>`;
+}
+function est_telaInicio() {
+  return `
+    ${Object.keys(est_NOMES).map(est_blocoEstudo).join("")}
+    <div class="est_vazio">
+      <p>${est_esc(est_estado.email)}</p>
+      <button class="est_botao est_botao_contorno est_botao_pequeno" onclick="est_sair()">Sair</button>
+      <p class="est_suave">Sair daqui também sai da Costura e do Planejador neste navegador.</p>
+    </div>`;
+}
+
+// Onde parei e próximo passo
+let est_minutosEscolhidos = 10;
+function est_folhaParei(codigo) {
+  const e = est_estudo(codigo), p = est_PERGUNTAS_PAREI[codigo];
+  est_minutosEscolhidos = e.minutos_estimados;
+  est_abrirFolha(`
+    <h2>${est_NOMES[codigo]}: onde parei</h2>
+    <form onsubmit="event.preventDefault(); est_guardarParei('${codigo}')">
+      <label class="est_campo"><span>${p.parei}</span>
+        <input class="est_entrada" id="est_parei" value="${est_esc(e.onde_parei)}" placeholder="${p.exemploParei}"></label>
+      <label class="est_campo"><span>${p.passo}</span>
+        <input class="est_entrada" id="est_proximo" value="${est_esc(e.proximo_passo)}" placeholder="${p.exemploPasso}"></label>
+      <fieldset class="est_campo"><legend>Quanto tempo acho que leva?</legend><div class="est_chips" id="est_minutos">
+        ${Object.entries(est_MINUTOS).map(([m, texto]) => `<button type="button" data-min="${m}" class="est_chip" onclick="est_escolherMinutos(${m})">${texto}</button>`).join("")}</div></fieldset>
+      <div class="est_grupo_botoes"><button class="est_botao" type="submit">Guardar</button>
+      <button class="est_botao est_botao_contorno" type="button" onclick="est_fecharFolha()">Cancelar</button></div>
+    </form>`);
+  est_escolherMinutos(est_minutosEscolhidos);
+  document.getElementById("est_parei").focus();
+}
+function est_escolherMinutos(m) {
+  est_minutosEscolhidos = m;
+  document.querySelectorAll("#est_minutos button").forEach(b => {
+    const sim = Number(b.dataset.min) === m;
+    b.classList.toggle("est_escolhido", sim);
+    b.setAttribute("aria-pressed", sim);
+  });
+}
+function est_guardarParei(codigo) {
+  const campos = {
+    onde_parei: document.getElementById("est_parei").value.trim() || null,
+    proximo_passo: document.getElementById("est_proximo").value.trim() || null,
+    minutos_estimados: est_minutosEscolhidos
+  };
+  est_acao(async () => {
+    await est_gravar("est_estudos", est_estudo(codigo).id, campos);
+    est_fecharFolha();
+    est_desenhar();
+    est_avisar("Guardado");
+  });
+}
+
+/* =========================================================
+   8. REVISAR
+   A rodada é uma fila de até 10 cartões. Cada resposta é
+   gravada na hora: se você sair no meio, nada se perde.
+   Cartão errado volta para o fim da fila, só para treinar:
+   essa repetição (vale = false) não mexe na gaveta.
+   ========================================================= */
+let est_rodada = null;
+
+function est_comecarRodada(codigo, livre = false) {
+  const lista = (livre ? est_treinosDo(codigo) : est_paraHoje(codigo)).slice(0, est_TAMANHO_RODADA);
+  if (!lista.length) return est_ir("inicio");
+  est_rodada = {
+    codigo, livre, total: lista.length, feitos: 0, virada: false, ultima: null,
+    conta: { errei: 0, dificil: 0, facil: 0 },
+    fila: lista.map(t => ({ treino: t.id, vale: !livre, revisao: crypto.randomUUID() }))
+  };
+  est_ir("revisar");
+}
+function est_telaRevisar() {
+  const r = est_rodada;
+  const desfazer = r.ultima ? `<button class="est_voltar" style="padding:0" onclick="est_desfazerResposta()">↶ Desfazer</button>` : "<span></span>";
+  if (!r.fila.length) return est_telaFimDaRodada(desfazer);
+  const item = r.fila[0], t = est_treino(item.treino), c = est_cartao(t.cartao_id);
+  const repetindo = !item.vale && !r.livre;
+  const origem = est_textoOrigem(c);
+  return `
+    <div class="est_linha"><button class="est_voltar" onclick="est_ir('inicio')">‹ Sair</button>${desfazer}</div>
+    <p class="est_suave" style="margin:0">${repetindo ? `Mais uma vez os que você errou: ${r.fila.length === 1 ? "falta 1" : `faltam ${r.fila.length}`}`
+      : `${est_NOMES[r.codigo]}${r.livre ? ", sem valer" : ""}: ${Math.min(r.feitos + 1, r.total)} de ${r.total}`}</p>
+    <div class="est_progresso"><div style="width:${Math.round(r.feitos / r.total * 100)}%"></div></div>
+    <section class="est_ficha">
+      <h2 class="est_ficha_pergunta">${est_esc(c.pergunta)}</h2>
+      ${r.virada ? `<hr>
+        ${c.pronuncia ? `<p class="est_ficha_pronuncia">🗣️ ${est_esc(c.pronuncia)}</p>` : ""}
+        <p class="est_ficha_resposta">${est_esc(c.resposta)}</p>
+        ${c.exemplo ? `<p class="est_ficha_exemplo">${est_esc(c.exemplo)}</p>` : ""}
+        ${origem ? `<p class="est_suave" style="margin:16px 0 0">${est_esc(origem)}</p>` : ""}`
+      : `<p class="est_suave" style="margin:16px 0 0">Tente lembrar${r.codigo === "ingles" ? " o significado e como se fala" : ""} antes de ver.</p>`}
+    </section>
+    ${!r.virada ? `<div class="est_grupo_botoes"><button class="est_botao" style="min-height:56px" onclick="est_virar()">Mostrar resposta</button></div>`
+    : item.vale ? `<div class="est_respostas">${[["errei", "Errei"], ["dificil", "Difícil"], ["facil", "Fácil"]].map(([v, nome]) =>
+        `<button class="est_${v}" onclick="est_responder('${v}')">${nome}<small>${est_textoVolta(est_DIAS_DA_CAIXA[est_proximaCaixa(t.caixa, v)])}</small></button>`).join("")}</div>`
+    : `<div class="est_respostas est_duas">
+        <button class="est_errei" onclick="est_repetir(false)">Ainda não<small>mostra de novo</small></button>
+        <button class="est_facil" onclick="est_repetir(true)">Lembrei<small>segue</small></button></div>`}`;
+}
+function est_virar() { est_rodada.virada = true; est_desenhar(); }
+
+function est_responder(resposta) {
+  const r = est_rodada, item = r.fila[0], t = est_treino(item.treino);
+  const caixa = est_proximaCaixa(t.caixa, resposta);
+  const proxima = est_somarDias(est_hoje(), est_DIAS_DA_CAIXA[caixa]);
+  est_acao(async () => {
+    // 1) muda a gaveta, 2) escreve no diário, 3) só então atualiza a mesa
+    const depois = await est_executar(est_banco.from("est_treinos").update({ caixa, proxima_revisao: proxima }).eq("id", t.id).select());
+    if (!depois.length) throw new Error("Gaveta não encontrada");
+    await est_criar("est_revisoes", {
+      id: item.revisao, treino_id: t.id, resposta, caixa_antes: t.caixa, caixa_depois: caixa,
+      proxima_antes: t.proxima_revisao, proxima_depois: proxima
+    });
+    est_naMesa("est_treinos", depois[0]);
+    r.ultima = { item, resposta, antes: { caixa: t.caixa, proxima_revisao: t.proxima_revisao } };
+    r.fila.shift();
+    r.feitos++;
+    r.conta[resposta]++;
+    if (resposta === "errei") r.fila.push({ treino: t.id, vale: false });
+    r.virada = false;
+    est_desenhar();
+  });
+}
+// Repetição dos errados (e treino sem valer): não grava nada
+function est_repetir(lembrou) {
+  const r = est_rodada, item = r.fila.shift();
+  if (!lembrou) r.fila.push(item);
+  else if (r.livre) r.feitos++;
+  r.virada = false;
+  est_desenhar();
+}
+// Desfazer: devolve o cartão à gaveta de antes e anula a linha do diário
+function est_desfazerResposta() {
+  const r = est_rodada, u = r.ultima;
+  est_acao(async () => {
+    await est_gravar("est_treinos", u.item.treino, u.antes);
+    await est_gravar("est_revisoes", u.item.revisao, { anulado_em: new Date().toISOString() });
+    r.fila = r.fila.filter(i => i.vale || i.treino !== u.item.treino);
+    r.fila.unshift({ ...u.item, revisao: crypto.randomUUID() });
+    r.feitos--;
+    r.conta[u.resposta]--;
+    r.ultima = null;
+    r.virada = true;
+    est_desenhar();
+  });
+}
+function est_telaFimDaRodada(desfazer) {
+  const r = est_rodada, faltam = est_paraHoje(r.codigo).length;
+  const resumo = [[r.conta.facil, "fácil", "fáceis"], [r.conta.dificil, "difícil", "difíceis"], [r.conta.errei, "errado, que volta amanhã", "errados, que voltam amanhã"]]
+    .filter(([n]) => n).map(([n, um, varios]) => `${n} ${n === 1 ? um : varios}`).join(" · ");
+  return `
+    <div class="est_linha"><span></span>${desfazer}</div>
+    <div class="est_vazio" style="padding-top:40px">
+      <p style="font-size:48px;margin:0">🎉</p>
+      <p style="font-size:22px;color:var(--est_texto)"><strong>${r.livre ? "Treino feito!" : "Rodada feita!"}</strong></p>
+      <p>${r.livre ? "Este treino não mudou as gavetas." : resumo}</p>
+      <div class="est_grupo_botoes">
+        ${faltam ? `<button class="est_botao est_botao_contorno" onclick="est_comecarRodada('${r.codigo}')">Mais uma rodada (${est_quantos(Math.min(faltam, est_TAMANHO_RODADA))})</button>` : ""}
+        <button class="est_botao" onclick="est_ir('inicio')">${faltam ? "Parar por aqui" : "Voltar ao início"}</button>
+      </div>
+    </div>`;
+}
+// No computador: espaço mostra a resposta; 1, 2 e 3 respondem
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") return est_fecharFolha();
+  if (est_estado.tela !== "revisar" || !est_rodada.fila.length || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " " && !est_rodada.virada && e.target.tagName !== "BUTTON") { e.preventDefault(); return est_virar(); }
+  if (!est_rodada.virada || est_ocupado) return;
+  if (est_rodada.fila[0].vale) {
+    const resposta = { 1: "errei", 2: "dificil", 3: "facil" }[e.key];
+    if (resposta) est_responder(resposta);
+  } else if (e.key === "1" || e.key === "2") est_repetir(e.key === "2");
+});
+
+/* =========================================================
+   9. NOVO CARTÃO E CORRIGIR CARTÃO
+   O que você digita fica no "rascunho" até tocar em Guardar.
+   ========================================================= */
+let est_rascunho = {};
+// Lembra a última origem: na mesma aula, você só digita a data uma vez
+const est_ultimaOrigem = {
+  ingles: { origem_tipo: "", origem_data: "", origem_nome: "", origem_pagina: "" },
+  obi: { origem_tipo: "aula", origem_data: "", origem_nome: "", origem_pagina: "" }
+};
+function est_abrirCartao(id = null, estudo = null) {
+  const c = id && est_cartao(id);
+  if (c) {
+    est_rascunho = { ...c };
+    ["pronuncia", "exemplo", "origem_tipo", "origem_data", "origem_nome", "origem_pagina"].forEach(k => { est_rascunho[k] = c[k] || ""; });
+    est_estado.mais = true;
+  } else {
+    est_rascunhoNovo(estudo || est_rascunho.estudo || "ingles");
+    est_estado.mais = false;
+  }
+  est_ir("cartao");
+}
+function est_rascunhoNovo(estudo) {
+  est_rascunho = {
+    id: null, novoId: crypto.randomUUID(), novoTreino: crypto.randomUUID(), estudo,
+    pergunta: "", resposta: "", pronuncia: "", exemplo: "", ...est_ultimaOrigem[estudo]
+  };
+}
+function est_escolher(campo, valor) {
+  const r = est_rascunho;
+  // Na origem do inglês, tocar de novo desmarca (lá ela é opcional)
+  r[campo] = campo === "origem_tipo" && r.estudo === "ingles" && r[campo] === valor ? "" : valor;
+  if (campo === "estudo") Object.assign(r, est_ultimaOrigem[valor]);
+  est_desenhar();
+}
+function est_campoTexto(campo, rotulo, exemplo = "", tipo = "text") {
+  const comum = `class="est_entrada" id="est_campo_${campo}" placeholder="${est_esc(exemplo)}" oninput="est_rascunho.${campo} = this.value"`;
+  return `<label class="est_campo"><span>${rotulo}</span>
+    ${tipo === "area" ? `<textarea ${comum} rows="3">${est_esc(est_rascunho[campo])}</textarea>`
+      : `<input type="${tipo}" ${comum} value="${est_esc(est_rascunho[campo])}" autocomplete="off">`}</label>`;
+}
+function est_campoChips(campo, rotulo, opcoes) {
+  return `<fieldset class="est_campo"><legend>${rotulo}</legend><div class="est_chips">
+    ${Object.entries(opcoes).map(([valor, texto]) => {
+      const sim = est_rascunho[campo] === valor;
+      return `<button type="button" class="est_chip ${sim ? "est_escolhido" : ""}" aria-pressed="${sim}" onclick="est_escolher('${campo}','${valor}')">${texto}</button>`;
+    }).join("")}</div></fieldset>`;
+}
+function est_camposOrigem() {
+  const r = est_rascunho;
+  return `${est_campoChips("origem_tipo", r.estudo === "obi" ? "De onde veio?" : "De onde veio? (pode pular)", est_ORIGENS[r.estudo])}
+    ${r.origem_tipo === "aula" ? est_campoTexto("origem_data", "Aula de que dia?", "", "date") : ""}
+    ${r.origem_tipo === "pdf" ? est_campoTexto("origem_nome", "Qual PDF?") : ""}
+    ${r.origem_tipo === "pdf" || r.origem_tipo === "apostila" ? est_campoTexto("origem_pagina", "Qual página?") : ""}`;
+}
+function est_telaCartao() {
+  const r = est_rascunho, ingles = r.estudo === "ingles";
+  return `
+    ${r.id ? `<button class="est_voltar" onclick="est_ir('cartoes')">‹ Voltar</button>` : ""}
+    <form class="est_cartao" onsubmit="event.preventDefault(); est_salvarCartao()">
+      ${r.id ? "" : est_campoChips("estudo", "Cartão de quê?", est_NOMES)}
+      ${ingles ? `
+        ${est_campoTexto("pergunta", "Palavra ou expressão", "throw")}
+        ${est_campoTexto("resposta", "O que significa?", "jogar")}
+        ${est_campoTexto("pronuncia", "Como se fala, do seu jeito", "trôu")}
+        <details class="est_mais" ${est_estado.mais ? "open" : ""} ontoggle="est_estado.mais = this.open">
+          <summary>Mais detalhes (pode pular)</summary>
+          ${est_campoTexto("exemplo", "Frase de exemplo", "Throw me the ball.")}
+          ${est_camposOrigem()}
+        </details>` : `
+        ${est_campoTexto("pergunta", "Pergunta", "", "area")}
+        ${est_campoTexto("resposta", "Resposta, com as palavras da sua anotação", "", "area")}
+        ${est_camposOrigem()}`}
+      <p class="est_erro" id="est_form_erro" role="alert"></p>
+      <button class="est_botao est_botao_largo" type="submit">Guardar</button>
+      ${r.id ? `<div class="est_grupo_botoes"><button type="button" class="est_botao est_botao_contorno" onclick="est_arquivar('${r.id}',true)">Arquivar</button></div>` : ""}
+    </form>`;
+}
+function est_mostrarErro(texto) {
+  const lugar = document.getElementById("est_form_erro");
+  lugar.textContent = texto;
+  lugar.scrollIntoView({ block: "center" });
+}
+function est_salvarCartao() {
+  const r = est_rascunho, ingles = r.estudo === "ingles", limpo = k => String(r[k] || "").trim() || null;
+  if (!limpo("pergunta")) return est_mostrarErro(ingles ? "Falta a palavra." : "Falta a pergunta.");
+  if (!limpo("resposta")) return est_mostrarErro(ingles ? "Falta o significado." : "Falta a resposta.");
+  if (!ingles && r.origem_tipo === "aula" && !r.origem_data) return est_mostrarErro("Falta o dia da aula.");
+  if (!ingles && r.origem_tipo === "pdf" && !(limpo("origem_nome") && limpo("origem_pagina"))) return est_mostrarErro("Falta o nome do PDF ou a página.");
+  // Só guarda os detalhes que combinam com a origem escolhida
+  const tipo = r.origem_tipo || null;
+  const campos = {
+    pergunta: limpo("pergunta"), resposta: limpo("resposta"), pronuncia: limpo("pronuncia"), exemplo: limpo("exemplo"),
+    origem_tipo: tipo, origem_data: tipo === "aula" ? r.origem_data || null : null,
+    origem_nome: tipo === "pdf" ? limpo("origem_nome") : null,
+    origem_pagina: tipo === "pdf" || tipo === "apostila" ? limpo("origem_pagina") : null
+  };
+  est_acao(async () => {
+    if (r.id) {
+      await est_gravar("est_cartoes", r.id, campos);
+      est_ir("cartoes");
+      est_avisar("Cartão corrigido");
+      return;
+    }
+    // Um cartão novo são duas linhas: a ficha e a sua gaveta
+    const ficha = await est_criar("est_cartoes", { id: r.novoId, estudo: r.estudo, ...campos });
+    const gaveta = await est_criar("est_treinos", { id: r.novoTreino, cartao_id: r.novoId });
+    est_naMesa("est_cartoes", ficha);
+    est_naMesa("est_treinos", gaveta);
+    est_ultimaOrigem[r.estudo] = { origem_tipo: r.origem_tipo, origem_data: r.origem_data, origem_nome: r.origem_nome, origem_pagina: r.origem_pagina };
+    est_rascunhoNovo(r.estudo); // já deixa pronto para o próximo
+    est_ir("cartao");
+    document.getElementById("est_campo_pergunta").focus();
+    est_avisar("Guardado! Aparece na revisão de amanhã.");
+  });
+}
+// Arquivar = tirar da revisão. Nada é apagado: o cartão só ganha a data
+// em que foi arquivado. Restaurar é esvaziar essa data.
+function est_arquivar(id, arquivar) {
+  est_acao(async () => {
+    await est_gravar("est_cartoes", id, { arquivado_em: arquivar ? new Date().toISOString() : null });
+    est_ir("cartoes");
+    est_avisar(arquivar ? "Cartão arquivado" : "Cartão de volta", arquivar ? () => est_arquivar(id, false) : null);
+  });
+}
+
+/* =========================================================
+   10. MEUS CARTÕES
+   ========================================================= */
+function est_telaCartoes() {
+  return `
+    <div class="est_chips">${Object.entries(est_NOMES).map(([v, nome]) =>
+      `<button class="est_chip ${est_estado.filtro === v ? "est_escolhido" : ""}" aria-pressed="${est_estado.filtro === v}" onclick="est_filtrar('${v}')">${nome}</button>`).join("")}</div>
+    <input class="est_entrada" style="margin:12px 0" type="search" aria-label="Procurar" placeholder="Procurar" value="${est_esc(est_estado.busca)}"
+      oninput="est_estado.busca = this.value; est_estado.mostrar = 50; est_mostrarLista()">
+    <div id="est_lista">${est_htmlLista()}</div>`;
+}
+function est_filtrar(codigo) { Object.assign(est_estado, { filtro: codigo, busca: "", mostrar: 50 }); est_desenhar(); }
+function est_mostrarLista() { document.getElementById("est_lista").innerHTML = est_htmlLista(); }
+function est_htmlLista() {
+  const busca = est_semAcento(est_estado.busca).trim();
+  const achados = est_dados.cartoes.filter(c => c.estudo === est_estado.filtro
+    && (!busca || est_semAcento([c.pergunta, c.resposta, c.pronuncia, c.exemplo].join(" ")).includes(busca)))
+    .sort((a, b) => b.criado_em.localeCompare(a.criado_em));
+  const ativos = achados.filter(c => !c.arquivado_em), arquivados = achados.filter(c => c.arquivado_em);
+  const gavetas = new Map(est_dados.treinos.filter(t => t.sentido === "ver").map(t => [t.cartao_id, t]));
+  const hoje = est_hoje();
+  const lista = ativos.slice(0, est_estado.mostrar).map(c => {
+    const t = gavetas.get(c.id);
+    return `<button class="est_cartao" onclick="est_abrirCartao('${c.id}')">
+      <strong>${est_esc(c.pergunta)}</strong>
+      <span class="est_passo">${est_esc(c.resposta)}</span>
+      ${t ? `<span class="est_detalhes">Gaveta ${t.caixa} de 6 · ${t.proxima_revisao <= hoje ? "para hoje" : `volta em ${est_dataCurta(t.proxima_revisao)}`}</span>` : ""}
+    </button>`;
+  }).join("");
+  return `
+    <p class="est_suave">${est_quantos(ativos.length)}</p>
+    ${lista || `<div class="est_vazio"><p><strong>${busca ? "Nada encontrado." : "Nenhum cartão ainda."}</strong></p>
+      ${busca ? "" : `<button class="est_botao" onclick="est_abrirCartao(null,'${est_estado.filtro}')">Criar o primeiro</button>`}</div>`}
+    ${ativos.length > est_estado.mostrar ? `<button class="est_botao est_botao_contorno est_botao_largo" onclick="est_estado.mostrar += 50; est_mostrarLista()">Mostrar mais</button>` : ""}
+    ${arquivados.length ? `<details class="est_arquivados"><summary>Arquivados (${arquivados.length})</summary>
+      ${arquivados.map(c => `<div class="est_cartao est_linha" style="display:flex"><span>${est_esc(c.pergunta)}</span>
+        <button class="est_botao est_botao_contorno est_botao_pequeno" onclick="est_arquivar('${c.id}',false)">Restaurar</button></div>`).join("")}</details>` : ""}`;
+}
+
+/* =========================================================
+   11. FOLHA, AVISO, TEMA E INTERNET
+   ========================================================= */
+function est_abrirFolha(html) {
+  const lugar = document.getElementById("est_folha");
+  lugar.innerHTML = `<div class="est_folha" role="dialog" aria-modal="true">${html}</div>`;
+  lugar.classList.add("est_visivel");
+}
+function est_fecharFolha() {
+  const lugar = document.getElementById("est_folha");
+  lugar.classList.remove("est_visivel");
+  lugar.innerHTML = "";
+}
+let est_timerAviso = null;
+function est_avisar(texto, desfazer = null) {
+  document.getElementById("est_aviso_texto").textContent = texto;
+  const botao = document.getElementById("est_aviso_desfazer");
+  botao.style.display = desfazer ? "" : "none";
+  botao.onclick = desfazer;
+  const aviso = document.getElementById("est_aviso");
+  aviso.classList.add("est_visivel");
+  clearTimeout(est_timerAviso);
+  est_timerAviso = setTimeout(() => aviso.classList.remove("est_visivel"), desfazer ? 5000 : 2500);
+}
+
+const est_TEMAS = ["auto", "claro", "escuro"];
+const est_NOME_TEMA = { auto: "🌓 Automático", claro: "☀️ Claro", escuro: "🌙 Escuro" };
+let est_temaAtual = "auto";
+try { est_temaAtual = localStorage.getItem("est_tema") || "auto"; } catch (e) { /* sem memória */ }
+function est_aplicarTema() {
+  document.documentElement.setAttribute("data-est-tema", est_temaAtual);
+  document.getElementById("est_botao_tema").textContent = est_NOME_TEMA[est_temaAtual];
+}
+function est_trocarTema() {
+  est_temaAtual = est_TEMAS[(est_TEMAS.indexOf(est_temaAtual) + 1) % est_TEMAS.length];
+  try { localStorage.setItem("est_tema", est_temaAtual); } catch (e) { /* vale só agora */ }
+  est_aplicarTema();
+}
+function est_conferirInternet() {
+  document.getElementById("est_offline").classList.toggle("est_visivel", !navigator.onLine);
+}
+window.addEventListener("online", est_conferirInternet);
+window.addEventListener("offline", est_conferirInternet);
+
+// Ao sair do app, o Obi se fecha. Ao voltar, busca as novidades
+// (menos no meio de uma revisão ou de um formulário).
+document.addEventListener("visibilitychange", async () => {
+  const parada = () => ["inicio", "cartoes"].includes(est_estado.tela) && !document.querySelector(".est_folha") && !est_ocupado;
+  if (document.visibilityState !== "visible") {
+    if (est_estado.tela === "inicio" && est_estado.obiAberto && parada()) { est_estado.obiAberto = false; est_desenhar(); }
+    return;
+  }
+  if (!parada()) return;
+  try {
+    await est_carregarTudo();
+    if (est_estado.tela === "inicio" && parada()) est_desenhar();
+    else if (est_estado.tela === "cartoes") est_mostrarLista();
+  } catch (e) { /* tenta na próxima vez */ }
+});
+
+/* =========================================================
+   12. COMEÇAR
+   ========================================================= */
+async function est_comecar() {
+  est_aplicarTema();
+  est_conferirInternet();
+  if (!window.supabase) { // a biblioteca não carregou (sem internet)
+    if (est_estado.tela === "erro") { location.reload(); return; }
+    est_ir("erro");
+    return;
+  }
+  if (!est_banco) {
+    est_banco = window.supabase.createClient(est_SUPABASE_URL, est_SUPABASE_CHAVE);
+    est_banco.auth.onAuthStateChange(evento => {
+      if (evento === "SIGNED_OUT" && est_estado.tela !== "login") est_limpar();
+    });
+  }
+  const { data } = await est_banco.auth.getSession();
+  if (data.session) {
+    est_estado.email = data.session.user.email || "";
+    await est_iniciarSessao();
+  } else {
+    est_ir("login");
+  }
+}
+est_comecar();
+</script>
+</body>
+</html>
