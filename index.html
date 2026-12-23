@@ -207,6 +207,13 @@ details.est_mais > summary { cursor: pointer; color: var(--est_azul); font-weigh
 .est_previa { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto; border: 1px solid var(--est_borda); border-radius: 10px; }
 .est_arquivo { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .est_arquivo:focus-visible + .est_botao { outline: 3px solid var(--est_azul); outline-offset: 2px; }
+/* Caídas do Obi */
+.est_gomos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; max-width: 420px; width: 100%; margin: 0 auto; }
+.est_gomo { border: 2px solid var(--est_azul); border-radius: 50% 50% 14px 14px; padding: 26px 2px 14px; font-weight: 700; font-size: 15px; }
+.est_gomo small { display: block; font-weight: 400; font-size: 12px; }
+.est_gomo b { display: block; font-size: 24px; line-height: 1.2; }
+.est_gomo_cima { background: var(--est_amarelo); color: var(--est_texto_no_amarelo); }
+.est_gomo_baixo { border-style: dashed; color: var(--est_suave); }
 textarea.est_caderno { min-height: 42vh; line-height: 1.6; }
 button.est_sugestao { display: flex; gap: 12px; align-items: flex-start; }
 .est_sugestao > span:last-child { min-width: 0; overflow-wrap: anywhere; }
@@ -309,8 +316,8 @@ function est_proximaCaixa(caixa, resposta) {
    Cada mudança é gravada primeiro no banco; só depois que
    ele confirma, a mesa é atualizada.
    ========================================================= */
-const est_dados = { estudos: [], cartoes: [], treinos: [], aulas: [], aulasFalhou: false };
-const est_LISTA_DA_TABELA = { est_estudos: "estudos", est_cartoes: "cartoes", est_treinos: "treinos", est_aulas: "aulas" };
+const est_dados = { estudos: [], cartoes: [], treinos: [], aulas: [], aulasFalhou: false, caidas: [], caidasFalhou: false };
+const est_LISTA_DA_TABELA = { est_estudos: "estudos", est_cartoes: "cartoes", est_treinos: "treinos", est_aulas: "aulas", est_caidas: "caidas" };
 
 async function est_executar(consulta) {
   const { data, error } = await consulta;
@@ -332,9 +339,11 @@ async function est_carregarTudo() {
     est_lerTudo("est_estudos"), est_lerTudo("est_cartoes"), est_lerTudo("est_treinos")
   ]);
   Object.assign(est_dados, { estudos, cartoes, treinos });
-  // Se as aulas falharem, a revisão continua funcionando sem elas
-  try { est_dados.aulas = await est_lerTudo("est_aulas"); est_dados.aulasFalhou = false; }
-  catch (e) { console.error("[est] aulas:", e); est_dados.aulasFalhou = true; }
+  // Se as aulas ou as caídas falharem, a revisão continua sem elas
+  for (const lista of ["aulas", "caidas"]) {
+    try { est_dados[lista] = await est_lerTudo("est_" + lista); est_dados[lista + "Falhou"] = false; }
+    catch (e) { console.error("[est]", lista, e); est_dados[lista + "Falhou"] = true; }
+  }
   // Primeiro login: cria as divisórias que faltam
   for (const codigo of Object.keys(est_NOMES)) {
     if (!est_estudo(codigo)) await est_gravar("est_estudos", null, { codigo });
@@ -457,8 +466,8 @@ async function est_acao(trabalho) {
 /* =========================================================
    5. NAVEGAÇÃO ENTRE TELAS
    ========================================================= */
-const est_estado = { tela: "carregando", semSom: false, obiAberto: false, filtro: "ingles", busca: "", mostrar: 50, email: "", mensagem: "", mais: false };
-const est_TELAS_SEM_BARRA = ["login", "carregando", "erro", "revisar"];
+const est_estado = { tela: "carregando", semSom: false, dificeis: null, obiAberto: false, filtro: "ingles", busca: "", mostrar: 50, email: "", mensagem: "", mais: false };
+const est_TELAS_SEM_BARRA = ["login", "carregando", "erro", "revisar", "sorteio"];
 
 function est_ir(tela) {
   if (est_estado.tela === "aula" && tela !== "aula") est_salvarAula(); // saiu da aula: salva o que faltar
@@ -469,7 +478,8 @@ function est_ir(tela) {
 function est_desenhar() {
   const telas = {
     login: est_telaLogin, carregando: est_telaCarregando, erro: est_telaErro,
-    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao, gerar: est_telaGerar, aula: est_telaAula
+    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao, gerar: est_telaGerar, aula: est_telaAula,
+    caidas: est_telaCaidas, caida: est_telaCaida, sorteio: est_telaSorteio
   };
   const tela = est_estado.tela;
   document.body.classList.toggle("est_sem_barra", est_TELAS_SEM_BARRA.includes(tela));
@@ -518,9 +528,10 @@ async function est_entrar() {
 }
 // Tira tudo da tela e da memória
 function est_limpar() {
-  Object.assign(est_dados, { estudos: [], cartoes: [], treinos: [], aulas: [] });
+  Object.assign(est_dados, { estudos: [], cartoes: [], treinos: [], aulas: [], caidas: [] });
+  est_sorteio = null;
   est_aula = null;
-  Object.assign(est_estado, { obiAberto: false, filtro: "ingles", busca: "" });
+  Object.assign(est_estado, { obiAberto: false, filtro: "ingles", busca: "", dificeis: null });
   est_rodada = null;
   est_rascunho = {};
   est_geracao = null;
@@ -592,7 +603,8 @@ function est_blocoEstudo(codigo) {
         ${aula && !n && !todos.length ? "" : principal}
         <button class="est_botao" onclick="est_folhaParei('${codigo}')">Onde parei</button>
         <button class="est_botao" onclick="est_abrirGerar('${codigo}')">${codigo === "obi" ? "Aulas" : "Gerar cartões"}</button>
-        ${codigo === "obi" ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=false; est_desenhar()">Fechar</button>` : ""}
+        ${codigo === "obi" ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_abrirCaidas()">🎲 Treino das caídas</button>
+        <button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=false; est_desenhar()">Fechar</button>` : ""}
       </div>
     </section>`;
 }
@@ -692,7 +704,7 @@ function est_semSom() {
   r.total -= r.fila.filter(i => (i.vale || r.livre) && !ficam.includes(i)).length;
   r.fila = ficam;
   r.virada = false;
-  if (!r.fila.length && !r.feitos) est_comecarRodada(r.codigo, r.livre); // sobrou algum de ver? Se não, volta ao Início
+  if (!r.fila.length && !r.feitos) est_comecarRodada(r.codigo, r.livre, r.escolhidos); // sobrou algum de ver? Se não, volta ao Início
   else est_desenhar();
   est_avisar("Os de ouvir ficam guardados para depois.");
 }
@@ -702,14 +714,14 @@ async function est_sairDaRodada() {
   await est_ligarOuvir();
 }
 
-function est_comecarRodada(codigo, livre = false) {
+function est_comecarRodada(codigo, livre = false, escolhidos = null) {
   // O mesmo cartão não entra duas vezes na rodada: "ver" entregaria a resposta do "ouvir"
   const jaFoi = new Set();
-  const lista = (livre ? est_treinosDo(codigo).filter(est_daParaFazer) : est_paraHoje(codigo))
+  const lista = (escolhidos ? escolhidos.map(est_treino).filter(est_daParaFazer) : livre ? est_treinosDo(codigo).filter(est_daParaFazer) : est_paraHoje(codigo))
     .filter(t => !jaFoi.has(t.cartao_id) && jaFoi.add(t.cartao_id)).slice(0, est_TAMANHO_RODADA);
   if (!lista.length) return est_ir("inicio");
   est_rodada = {
-    codigo, livre, total: lista.length, feitos: 0, virada: false, ultima: null,
+    codigo, livre, escolhidos, total: lista.length, feitos: 0, virada: false, ultima: null,
     conta: { errei: 0, dificil: 0, facil: 0 },
     fila: lista.map(t => ({ treino: t.id, vale: !livre, revisao: crypto.randomUUID() }))
   };
@@ -814,6 +826,11 @@ function est_telaFimDaRodada(desfazer) {
 // No computador: espaço mostra a resposta; 1, 2 e 3 respondem; O = ouvir
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") return est_fecharFolha();
+  if (est_estado.tela === "sorteio" && est_sorteio.atual && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !est_ocupado) {
+    if (e.key === " " && !est_sorteio.virada && e.target.tagName !== "BUTTON") { e.preventDefault(); return est_mostrarCaida(); }
+    if (est_sorteio.virada && (e.key === "1" || e.key === "2")) return est_responderCaida(e.key === "2");
+    return;
+  }
   if (est_estado.tela !== "revisar" || !est_rodada.fila.length || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === " " && !est_rodada.virada && e.target.tagName !== "BUTTON") { e.preventDefault(); return est_virar(); }
   const daVez = est_treino(est_rodada.fila[0].treino);
@@ -1318,7 +1335,7 @@ async function est_salvarAula() {
   return est_salvandoAula;
 }
 setInterval(() => { if (est_aula && est_aula.sujo && !est_salvandoAula && est_banco) est_salvarAula(); }, 8000);
-window.addEventListener("beforeunload", e => { if (est_aula && est_aula.sujo) { est_salvarAula(); e.preventDefault(); } });
+window.addEventListener("beforeunload", e => { if (est_aula && (est_aula.sujo || est_salvandoAula)) { est_salvarAula(); e.preventDefault(); } });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") est_salvarAula();
   else if (est_estado.tela === "aula" && est_aula && est_aula.existe) est_buscarAula();
@@ -1358,12 +1375,200 @@ function est_arquivarAula(id, arquivar) {
 }
 
 /* =========================================================
+   9d. TREINO DAS CAÍDAS DO OBI
+   São 4 gomos: 2 machos e 2 fêmeas. O que identifica a caída é
+   quantos machos e quantas fêmeas caíram pra cima: 3 x 3 = 9.
+   Nomes e significados NUNCA ficam neste arquivo: quem escreve
+   é você, no app, e eles ficam só no banco.
+   ========================================================= */
+let est_sorteio = null;
+const est_NOVE = [2, 1, 0].flatMap(machos => [2, 1, 0].map(femeas => ({ machos, femeas })));
+
+function est_caidaDe(m, f) { return est_dados.caidas.find(c => !c.arquivada_em && c.machos === m && c.femeas === f); }
+function est_textoCaida({ machos: m, femeas: f }) {
+  const partes = [m ? `${m} ${m === 1 ? "macho" : "machos"}` : "", f ? `${f} ${f === 1 ? "fêmea" : "fêmeas"}` : ""].filter(Boolean);
+  return partes.length ? `${partes.join(" e ")} pra cima` : "Nenhum pra cima";
+}
+function est_abrirCaidas() {
+  if (est_dados.caidasFalhou) return est_avisar("Não consegui ler as caídas. Confira se rodou o SQL do passo 5.");
+  est_ir("caidas");
+}
+function est_telaCaidas() {
+  const prontas = est_NOVE.filter(x => est_caidaDe(x.machos, x.femeas)).length;
+  return `
+    <button class="est_voltar" onclick="est_ir('inicio')">‹ Voltar</button>
+    <h2 style="margin:0 0 4px;font-size:20px">Caídas do Obi</h2>
+    <p class="est_suave" style="margin:0 0 12px">${prontas} de 9 preenchidas</p>
+    ${prontas > 1 ? `<button class="est_botao est_botao_largo" style="min-height:56px" onclick="est_comecarSorteio()">🎲 Treinar</button>`
+      : `<p>Preencha pelo menos 2, com as suas anotações, para começar a treinar.</p>`}
+    <h3 class="est_titulo_secao">Minhas caídas</h3>
+    ${est_NOVE.map(x => { const c = est_caidaDe(x.machos, x.femeas);
+      return `<button class="est_cartao" onclick="est_abrirCaida(${x.machos},${x.femeas})">
+        <strong>${c ? est_esc(c.nome) : "Preencher"}</strong><span class="est_detalhes" style="margin-top:2px">${est_textoCaida(x)}</span></button>`; }).join("")}`;
+}
+
+// ----- Escrever uma caída -----
+function est_abrirCaida(machos, femeas) {
+  const c = est_caidaDe(machos, femeas), u = est_ultimaOrigem.obi;
+  est_rascunho = { estudo: "obi", id: c ? c.id : null, novoId: crypto.randomUUID(), machos, femeas, nome: c ? c.nome : "", indica: c ? c.indica : "" };
+  ["origem_tipo", "origem_data", "origem_nome", "origem_pagina"].forEach(k => { est_rascunho[k] = (c ? c[k] : u[k]) || ""; });
+  est_ir("caida");
+}
+function est_telaCaida() {
+  const r = est_rascunho;
+  return `
+    <button class="est_voltar" onclick="est_ir('caidas')">‹ Voltar</button>
+    <div style="margin-bottom:12px">${est_desenharGomos(est_gomosDe(r))}</div>
+    <p style="text-align:center;margin:0 0 12px"><strong>${est_textoCaida(r)}</strong></p>
+    <form class="est_cartao" onsubmit="event.preventDefault(); est_salvarCaida()">
+      ${est_campoTexto("nome", "Nome da caída")}
+      ${est_campoTexto("indica", "O que ela indica, segundo a sua anotação", "", "area")}
+      ${est_camposOrigem()}
+      <p class="est_erro" id="est_form_erro" role="alert"></p>
+      <button class="est_botao est_botao_largo" type="submit">Guardar</button>
+      ${r.id ? `<div class="est_grupo_botoes"><button type="button" class="est_botao est_botao_contorno" onclick="est_arquivarCaida('${r.id}', true)">Arquivar</button></div>` : ""}
+    </form>`;
+}
+function est_salvarCaida() {
+  const r = est_rascunho, limpo = k => String(r[k] || "").trim() || null, aula = r.origem_tipo === "aula";
+  if (!limpo("nome")) return est_mostrarErro("Falta o nome.");
+  if (!limpo("indica")) return est_mostrarErro("Falta o que ela indica.");
+  if (aula && !r.origem_data) return est_mostrarErro("Falta o dia da aula.");
+  if (!aula && !(limpo("origem_nome") && limpo("origem_pagina"))) return est_mostrarErro("Falta o nome do PDF ou a página.");
+  const campos = {
+    nome: limpo("nome"), indica: limpo("indica"), origem_tipo: r.origem_tipo, origem_data: aula ? r.origem_data : null,
+    origem_nome: aula ? null : limpo("origem_nome"), origem_pagina: aula ? null : limpo("origem_pagina")
+  };
+  est_acao(async () => {
+    if (r.id) await est_gravar("est_caidas", r.id, campos);
+    else est_naMesa("est_caidas", await est_criar("est_caidas", { id: r.novoId, machos: r.machos, femeas: r.femeas, ...campos }));
+    est_ultimaOrigem.obi = { origem_tipo: r.origem_tipo, origem_data: r.origem_data, origem_nome: r.origem_nome, origem_pagina: r.origem_pagina };
+    est_ir("caidas");
+    est_avisar("Caída guardada");
+  });
+}
+function est_arquivarCaida(id, arquivar) {
+  est_acao(async () => {
+    await est_gravar("est_caidas", id, { arquivada_em: arquivar ? new Date().toISOString() : null });
+    est_ir("caidas");
+    est_avisar(arquivar ? "Caída arquivada" : "Caída de volta", arquivar ? () => est_arquivarCaida(id, false) : null);
+  });
+}
+
+// ----- Desenho: só mostra quem é macho ou fêmea e o lado que caiu -----
+function est_gomosDe({ machos, femeas }) {
+  return [0, 1].map(i => ({ tipo: "macho", cima: i < machos })).concat([0, 1].map(i => ({ tipo: "fêmea", cima: i < femeas })));
+}
+function est_desenharGomos(gomos) {
+  return `<div class="est_gomos">${gomos.map(g => `<div class="est_gomo ${g.cima ? "est_gomo_cima" : "est_gomo_baixo"}">
+    <b aria-hidden="true">${g.cima ? "↑" : "↓"}</b>${g.tipo}<small>${g.cima ? "pra cima" : "pra baixo"}</small></div>`).join("")}</div>`;
+}
+
+// ----- Sorteio -----
+// Cada caída entra na "urna" com alguns bilhetes. Errou por último ou
+// é nova: 6 bilhetes. A cada acerto seguido, menos bilhetes, até 1.
+function est_bilhetes(c) { return [6, 4, 3, 2][c.acertos_seguidos] || 1; }
+function est_sortear(menosEsta) {
+  const urna = est_dados.caidas.filter(c => !c.arquivada_em && c.id !== menosEsta).flatMap(c => Array(est_bilhetes(c)).fill(c));
+  return urna[Math.floor(Math.random() * urna.length)];
+}
+function est_comecarSorteio() {
+  est_sorteio = { feitos: 0, lembrei: 0, virada: false, atual: null };
+  est_proximaCaida();
+  est_ir("sorteio");
+}
+function est_proximaCaida() {
+  const s = est_sorteio, c = est_sortear(s.atual && s.atual.id);
+  // Mistura a ordem dos gomos, para você contar em vez de decorar o desenho
+  s.gomos = est_gomosDe(c).map(g => [Math.random(), g]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  s.atual = c;
+  s.virada = false;
+}
+function est_telaSorteio() {
+  const s = est_sorteio, c = s.atual;
+  if (!c) return `<div class="est_vazio" style="padding-top:60px"><p style="font-size:48px;margin:0">🎉</p>
+    <p style="font-size:22px;color:var(--est_texto)"><strong>Treino feito!</strong></p><p>Você lembrou ${s.lembrei} de ${s.feitos}.</p>
+    <div class="est_grupo_botoes"><button class="est_botao est_botao_contorno" onclick="est_comecarSorteio()">Mais ${est_TAMANHO_RODADA}</button>
+    <button class="est_botao" onclick="est_ir('inicio')">Voltar ao início</button></div></div>`;
+  return `
+    <button class="est_voltar" onclick="est_ir('caidas')">‹ Sair</button>
+    <p class="est_suave" style="margin:0">Caída ${s.feitos + 1} de ${est_TAMANHO_RODADA}</p>
+    <div class="est_progresso"><div style="width:${s.feitos / est_TAMANHO_RODADA * 100}%"></div></div>
+    <section class="est_ficha">
+      ${est_desenharGomos(s.gomos)}
+      ${s.virada ? `<hr><p class="est_suave" style="margin:0 0 4px">${est_textoCaida(c)}</p>
+        <h2 class="est_ficha_pergunta" style="margin-bottom:8px">${est_esc(c.nome)}</h2>
+        <p class="est_ficha_resposta">${est_esc(c.indica)}</p>
+        <p class="est_suave" style="margin:16px 0 0">${est_esc(est_textoOrigem(c))}</p>`
+      : `<p class="est_suave" style="margin:20px 0 0">Diga o nome da caída e o que ela indica.</p>`}
+    </section>
+    ${s.virada ? `<div class="est_respostas est_duas"><button class="est_errei" onclick="est_responderCaida(false)">Errei<small>sai mais vezes</small></button>
+        <button class="est_facil" onclick="est_responderCaida(true)">Lembrei<small>sai menos vezes</small></button></div>`
+      : `<div class="est_grupo_botoes"><button class="est_botao" style="min-height:56px" onclick="est_mostrarCaida()">Mostrar</button></div>`}`;
+}
+function est_mostrarCaida() { est_sorteio.virada = true; est_desenhar(); }
+function est_responderCaida(lembrou) {
+  const s = est_sorteio, c = s.atual;
+  est_acao(async () => {
+    await est_gravar("est_caidas", c.id, { acertos_seguidos: lembrou ? c.acertos_seguidos + 1 : 0 });
+    s.feitos++;
+    if (lembrou) s.lembrei++;
+    if (s.feitos >= est_TAMANHO_RODADA) s.atual = null; else est_proximaCaida();
+    est_desenhar();
+  });
+}
+
+/* =========================================================
    10. MEUS CARTÕES
    ========================================================= */
+/* ----- Os difíceis -----
+   Olha as últimas 5 respostas de cada cartão (as que valeram).
+   Entra na lista quem teve 1 "Errei" ou 2 "Difícil". Conforme
+   você acerta, as respostas antigas saem da conta e ele sai. */
+async function est_abrirDificeis() {
+  est_estado.dificeis = "carregando";
+  est_mostrarLista();
+  const pedido = est_estado.dificeisPedido = {};
+  try {
+    const desde = new Date(Date.now() - 120 * 86400000).toISOString(), linhas = [];
+    for (let de = 0; ; de += 1000) {
+      const pagina = await est_executar(est_banco.from("est_revisoes").select("treino_id,resposta").is("anulado_em", null)
+        .gte("respondido_em", desde).order("respondido_em", { ascending: false }).order("id").range(de, de + 999));
+      linhas.push(...pagina);
+      if (pagina.length < 1000) break;
+    }
+    if (est_estado.dificeisPedido !== pedido) return; // você já mudou de lista
+    const contas = new Map();
+    linhas.forEach(l => { // da mais nova para a mais antiga
+      const t = est_treino(l.treino_id);
+      if (!t) return;
+      const c = contas.get(t.cartao_id) || { cartao: t.cartao_id, treino: t.id, pior: 0, total: 0, errei: 0, dificil: 0 };
+      if (c.total < 5) {
+        c.total++;
+        if (l.resposta !== "facil") c[l.resposta]++;
+        const peso = { errei: 2, dificil: 1, facil: 0 }[l.resposta];
+        if (peso > c.pior) { c.pior = peso; c.treino = t.id; } // treina o sentido (ver ou ouvir) que falhou
+      }
+      contas.set(t.cartao_id, c);
+    });
+    est_estado.dificeis = [...contas.values()].filter(c => c.errei >= 1 || c.dificil >= 2)
+      .sort((a, b) => (b.errei * 2 + b.dificil) - (a.errei * 2 + a.dificil));
+  } catch (e) { console.error("[est] difíceis:", e); est_estado.dificeis = "erro"; }
+  if (est_estado.tela === "cartoes") est_mostrarLista();
+}
+function est_dificeisDe(codigo) {
+  return Array.isArray(est_estado.dificeis) ? est_estado.dificeis.filter(d => (c => c && c.estudo === codigo && !c.arquivado_em)(est_cartao(d.cartao))) : [];
+}
+function est_treinarDificeis() { est_comecarRodada(est_estado.filtro, true, est_dificeisDe(est_estado.filtro).map(d => d.treino)); }
+
 function est_telaCartoes() {
+  if (est_estado.dificeis) setTimeout(() => { if (est_estado.tela === "cartoes" && est_estado.dificeis !== "carregando") est_abrirDificeis(); }); // sempre atualizada
   return `
     <div class="est_chips">${Object.entries(est_NOMES).map(([v, nome]) =>
       `<button class="est_chip ${est_estado.filtro === v ? "est_escolhido" : ""}" aria-pressed="${est_estado.filtro === v}" onclick="est_filtrar('${v}')">${nome}</button>`).join("")}</div>
+    <div class="est_chips" style="margin-top:8px">
+      <button class="est_chip ${est_estado.dificeis ? "" : "est_escolhido"}" aria-pressed="${!est_estado.dificeis}" onclick="est_estado.dificeis=null; est_desenhar()">Todos</button>
+      <button class="est_chip ${est_estado.dificeis ? "est_escolhido" : ""}" aria-pressed="${!!est_estado.dificeis}" onclick="est_estado.dificeis='abrir'; est_desenhar()">🔥 Difíceis</button></div>
     <input class="est_entrada" style="margin:12px 0" type="search" aria-label="Procurar" placeholder="Procurar" value="${est_esc(est_estado.busca)}"
       oninput="est_estado.busca = this.value; est_estado.mostrar = 50; est_mostrarLista()">
     <div id="est_lista">${est_htmlLista()}</div>`;
@@ -1371,10 +1576,14 @@ function est_telaCartoes() {
 function est_filtrar(codigo) { Object.assign(est_estado, { filtro: codigo, busca: "", mostrar: 50 }); est_desenhar(); }
 function est_mostrarLista() { document.getElementById("est_lista").innerHTML = est_htmlLista(); }
 function est_htmlLista() {
+  if (est_estado.dificeis === "erro") return `<div class="est_vazio"><p><strong>Não consegui buscar suas respostas.</strong></p><button class="est_botao" onclick="est_abrirDificeis()">Tentar de novo</button></div>`;
+  if (est_estado.dificeis && !Array.isArray(est_estado.dificeis)) return `<div class="est_vazio">Procurando…</div>`;
+  const dificeis = est_estado.dificeis ? est_dificeisDe(est_estado.filtro) : null;
+  const conta = dificeis ? new Map(dificeis.map(d => [d.cartao, d])) : null, ordem = dificeis ? dificeis.map(d => d.cartao) : [];
   const busca = est_semAcento(est_estado.busca).trim();
-  const achados = est_dados.cartoes.filter(c => c.estudo === est_estado.filtro
+  const achados = est_dados.cartoes.filter(c => c.estudo === est_estado.filtro && (!conta || conta.has(c.id))
     && (!busca || est_semAcento([c.pergunta, c.resposta, c.pronuncia, c.exemplo].join(" ")).includes(busca)))
-    .sort((a, b) => b.criado_em.localeCompare(a.criado_em));
+    .sort((a, b) => conta ? ordem.indexOf(a.id) - ordem.indexOf(b.id) : b.criado_em.localeCompare(a.criado_em));
   const ativos = achados.filter(c => !c.arquivado_em), arquivados = achados.filter(c => c.arquivado_em);
   const gavetas = new Map(est_dados.treinos.filter(t => t.sentido === "ver").map(t => [t.cartao_id, t]));
   const orelhas = new Map(est_dados.treinos.filter(t => t.sentido === "ouvir").map(t => [t.cartao_id, t]));
@@ -1387,12 +1596,15 @@ function est_htmlLista() {
       <span class="est_passo">${est_esc(c.resposta)}</span>
       ${t ? `<span class="est_detalhes">${o ? "👁️ " : ""}${quando(t)}</span>` : ""}
       ${o ? `<span class="est_detalhes" style="margin-top:0">👂 ${quando(o)}</span>` : ""}
+      ${conta ? `<span class="est_detalhes" style="margin-top:0">🔥 ${(d => [d.errei && `errou ${d.errei}`, d.dificil && `achou difícil ${d.dificil}`].filter(Boolean).join(", ") + ` nas últimas ${d.total}`)(conta.get(c.id))}</span>` : ""}
     </button>`;
   }).join("");
   return `
+    ${dificeis && dificeis.length ? `<button class="est_botao est_botao_largo" onclick="est_treinarDificeis()">🔥 Treinar ${est_quantos(Math.min(dificeis.length, est_TAMANHO_RODADA))}, sem valer</button>` : ""}
     <p class="est_suave">${est_quantos(ativos.length)}</p>
-    ${lista || `<div class="est_vazio"><p><strong>${busca ? "Nada encontrado." : "Nenhum cartão ainda."}</strong></p>
-      ${busca ? "" : `<button class="est_botao" onclick="est_abrirGerar('${est_estado.filtro}')">Gerar os primeiros</button>`}</div>`}
+    ${lista || `<div class="est_vazio"><p><strong>${busca ? "Nada encontrado." : dificeis ? "Nenhum cartão difícil por aqui." : "Nenhum cartão ainda."}</strong></p>
+      ${dificeis && !busca ? "<p>Aparecem aqui os que você marcar com Errei ou Difícil na revisão que vale.</p>" : ""}
+      ${busca || dificeis ? "" : `<button class="est_botao" onclick="est_abrirGerar('${est_estado.filtro}')">Gerar os primeiros</button>`}</div>`}
     ${ativos.length > est_estado.mostrar ? `<button class="est_botao est_botao_contorno est_botao_largo" onclick="est_estado.mostrar += 50; est_mostrarLista()">Mostrar mais</button>` : ""}
     ${arquivados.length ? `<details class="est_arquivados"><summary>Arquivados (${arquivados.length})</summary>
       ${arquivados.map(c => `<div class="est_cartao est_linha" style="display:flex"><span>${est_esc(c.pergunta)}</span>
