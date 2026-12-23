@@ -207,6 +207,7 @@ details.est_mais > summary { cursor: pointer; color: var(--est_azul); font-weigh
 .est_previa { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto; border: 1px solid var(--est_borda); border-radius: 10px; }
 .est_arquivo { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .est_arquivo:focus-visible + .est_botao { outline: 3px solid var(--est_azul); outline-offset: 2px; }
+textarea.est_caderno { min-height: 42vh; line-height: 1.6; }
 button.est_sugestao { display: flex; gap: 12px; align-items: flex-start; }
 .est_sugestao > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .est_sugestao[aria-pressed="false"] > span:last-child { opacity: .5; text-decoration: line-through; }
@@ -308,8 +309,8 @@ function est_proximaCaixa(caixa, resposta) {
    Cada mudança é gravada primeiro no banco; só depois que
    ele confirma, a mesa é atualizada.
    ========================================================= */
-const est_dados = { estudos: [], cartoes: [], treinos: [] };
-const est_LISTA_DA_TABELA = { est_estudos: "estudos", est_cartoes: "cartoes", est_treinos: "treinos" };
+const est_dados = { estudos: [], cartoes: [], treinos: [], aulas: [], aulasFalhou: false };
+const est_LISTA_DA_TABELA = { est_estudos: "estudos", est_cartoes: "cartoes", est_treinos: "treinos", est_aulas: "aulas" };
 
 async function est_executar(consulta) {
   const { data, error } = await consulta;
@@ -331,6 +332,9 @@ async function est_carregarTudo() {
     est_lerTudo("est_estudos"), est_lerTudo("est_cartoes"), est_lerTudo("est_treinos")
   ]);
   Object.assign(est_dados, { estudos, cartoes, treinos });
+  // Se as aulas falharem, a revisão continua funcionando sem elas
+  try { est_dados.aulas = await est_lerTudo("est_aulas"); est_dados.aulasFalhou = false; }
+  catch (e) { console.error("[est] aulas:", e); est_dados.aulasFalhou = true; }
   // Primeiro login: cria as divisórias que faltam
   for (const codigo of Object.keys(est_NOMES)) {
     if (!est_estudo(codigo)) await est_gravar("est_estudos", null, { codigo });
@@ -457,6 +461,7 @@ const est_estado = { tela: "carregando", semSom: false, obiAberto: false, filtro
 const est_TELAS_SEM_BARRA = ["login", "carregando", "erro", "revisar"];
 
 function est_ir(tela) {
+  if (est_estado.tela === "aula" && tela !== "aula") est_salvarAula(); // saiu da aula: salva o que faltar
   est_estado.tela = tela;
   est_desenhar();
   window.scrollTo(0, 0);
@@ -464,7 +469,7 @@ function est_ir(tela) {
 function est_desenhar() {
   const telas = {
     login: est_telaLogin, carregando: est_telaCarregando, erro: est_telaErro,
-    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao, gerar: est_telaGerar
+    inicio: est_telaInicio, revisar: est_telaRevisar, cartoes: est_telaCartoes, cartao: est_telaCartao, gerar: est_telaGerar, aula: est_telaAula
   };
   const tela = est_estado.tela;
   document.body.classList.toggle("est_sem_barra", est_TELAS_SEM_BARRA.includes(tela));
@@ -513,7 +518,8 @@ async function est_entrar() {
 }
 // Tira tudo da tela e da memória
 function est_limpar() {
-  Object.assign(est_dados, { estudos: [], cartoes: [], treinos: [] });
+  Object.assign(est_dados, { estudos: [], cartoes: [], treinos: [], aulas: [] });
+  est_aula = null;
   Object.assign(est_estado, { obiAberto: false, filtro: "ingles", busca: "" });
   est_rodada = null;
   est_rascunho = {};
@@ -522,6 +528,7 @@ function est_limpar() {
   est_ir("login");
 }
 async function est_sair() {
+  if (!(await est_salvarAula())) return est_avisar("A aula ainda não foi salva. Tente sair de novo.");
   // "local" = sai só neste aparelho (os outros continuam conectados)
   try { await est_banco.auth.signOut({ scope: "local" }); } catch (e) { /* segue para a tela de entrar */ }
   est_limpar();
@@ -562,14 +569,16 @@ function est_blocoEstudo(codigo) {
   if (codigo === "obi" && !est_estado.obiAberto) return `
     <section class="est_estudo">
       <h2 class="est_estudo_nome">Obi <small>${contagem}</small></h2>
+      ${est_aulaPelaMetade("obi") ? `<p class="est_estudo_parei">✍️ Tem aula para continuar</p>` : ""}
       <div class="est_estudo_botoes"><button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=true; est_desenhar()">Abrir</button></div>
     </section>`;
+  const aula = est_aulaPelaMetade(codigo);
   const proxima = todos.length ? todos[0].proxima_revisao : "";
   const principal = n
     ? `<button class="est_botao est_botao_principal" onclick="est_comecarRodada('${codigo}')">Revisar ${est_quantos(Math.min(n, est_TAMANHO_RODADA))}</button>`
     : todos.length
       ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_comecarRodada('${codigo}', true)">Treinar sem valer</button>`
-      : `<button class="est_botao est_botao_principal" onclick="est_abrirGerar('${codigo}')">Gerar os primeiros cartões</button>`;
+      : `<button class="est_botao est_botao_principal" onclick="est_abrirGerar('${codigo}')">${codigo === "obi" ? "✍️ Aula de hoje" : "Gerar os primeiros cartões"}</button>`;
   return `
     <section class="est_estudo">
       <h2 class="est_estudo_nome">${est_NOMES[codigo]} <small>${contagem}</small></h2>
@@ -579,9 +588,10 @@ function est_blocoEstudo(codigo) {
       ${est_esperandoSom(codigo) ? `<p class="est_estudo_parei">👂 ${est_quantos(est_esperandoSom(codigo))} de ouvir esperando</p>` : ""}
       <div class="est_estudo_botoes">
         ${est_esperandoSom(codigo) ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_estado.semSom=false; est_desenhar()">🔊 Agora posso ouvir</button>` : ""}
-        ${principal}
+        ${aula ? `<button class="est_botao est_botao_principal" onclick="est_abrirAula('${codigo}')">✍️ Continuar a aula de ${est_dataCurta(aula.data)}</button>` : ""}
+        ${aula && !n && !todos.length ? "" : principal}
         <button class="est_botao" onclick="est_folhaParei('${codigo}')">Onde parei</button>
-        <button class="est_botao" onclick="est_abrirGerar('${codigo}')">Gerar cartões</button>
+        <button class="est_botao" onclick="est_abrirGerar('${codigo}')">${codigo === "obi" ? "Aulas" : "Gerar cartões"}</button>
         ${codigo === "obi" ? `<button class="est_botao" style="grid-column:1/-1" onclick="est_estado.obiAberto=false; est_desenhar()">Fechar</button>` : ""}
       </div>
     </section>`;
@@ -947,8 +957,8 @@ function est_arquivar(id, arquivar) {
    9b. GERAR CARTÕES
    INGLÊS: a imagem da página vai para o porteiro (a função
    est_gerar, no Supabase), que pede sugestões à IA do Google.
-   OBI: NÃO usa IA e nada sai do app. Só recorta as suas
-   linhas "pergunta = resposta".
+   OBI: NÃO usa IA e nada sai do app. Vai para a Aula de hoje,
+   que só recorta as suas linhas "pergunta = resposta".
    Nos dois, nada é guardado antes de você tocar em Guardar.
    ========================================================= */
 let est_geracao = null;
@@ -966,8 +976,9 @@ const est_ERROS_GERAR = {
 };
 
 function est_abrirGerar(estudo) {
+  if (estudo === "obi") return est_abrirAula("obi");
   const g = est_geracao;
-  if (!g || g.estudo !== estudo) {
+  if (!g || g.estudo !== estudo || g.aula) {
     const parei = estudo === "ingles" ? /p[áa]g\D*(\d+)/i.exec((est_estudo("ingles") || {}).onde_parei || "") : null;
     est_geracao = { estudo, etapa: "escolher", imagem: "", dePdf: false, ate: 1, aviso: "", parar: false, andamento: "", pagina: parei ? parei[1] : "", texto: "", data: est_ultimaOrigem.obi.origem_data, erro: "", lista: [] };
   }
@@ -977,12 +988,12 @@ function est_abrirGerar(estudo) {
 }
 function est_telaGerar() {
   const g = est_geracao, marcados = g.lista.filter(c => c.sim).length;
-  const topo = `<button class="est_voltar" onclick="est_ir('inicio')">‹ Voltar</button>
+  const topo = `<button class="est_voltar" onclick="est_ir('${g.aula ? "aula" : "inicio"}')">‹ Voltar</button>
     <h2 style="margin:0 0 12px;font-size:20px">Gerar cartões de ${est_NOMES[g.estudo]}</h2>`;
   if (g.etapa === "gerando") return `${topo}<div class="est_vazio"><p style="font-size:40px;margin:0">✨</p><p role="status"><strong id="est_andamento">${est_esc(g.andamento)}</strong></p><p>Pode levar até um minuto por folha. Deixe o app aberto.</p>
     ${g.dePdf ? `<button class="est_botao est_botao_contorno" onclick="est_pararGeracao()">Parar e ver o que já saiu</button>` : ""}</div>`;
   if (g.etapa === "conferir") return `${topo}
-    <p>Toque nos que você <strong>não</strong> quer. ${g.estudo === "ingles" ? "A IA pode errar, principalmente na pronúncia." : ""}</p>
+    <p>Toque nos que você <strong>não</strong> quer. ${g.estudo === "ingles" && !g.aula ? "A IA pode errar, principalmente na pronúncia." : ""}</p>
     ${g.aviso ? `<p class="est_erro">${est_esc(g.aviso)}</p>` : ""}
     <button class="est_voltar" onclick="est_marcarTodos(${!marcados})">${marcados ? "Desmarcar todos" : "Marcar todos"}</button>
     ${g.lista.map((c, i) => `${c.folha && (!i || g.lista[i - 1].folha !== c.folha) ? `<h3 class="est_titulo_secao">Folha ${c.folha}</h3>` : ""}<button class="est_cartao est_sugestao" aria-pressed="${c.sim}" onclick="est_marcarSugestao(${i})">
@@ -992,22 +1003,11 @@ function est_telaGerar() {
         ${c.exemplo ? `<span class="est_detalhes"><em>${est_esc(c.exemplo)}</em></span>` : ""}
         ${c.repetido ? `<span class="est_detalhes">Você já tem este cartão</span>` : ""}</span></button>`).join("")}
     ${marcados > est_NOVOS_POR_DIA ? `<p class="est_suave">Eles começam aos poucos: até ${est_NOVOS_POR_DIA} por dia, a partir de amanhã.</p>` : ""}
-    ${g.estudo === "ingles" && !g.dePdf ? `<label class="est_campo"><span>Página da apostila (pode pular)</span>
+    ${g.estudo === "ingles" && !g.dePdf && !g.aula ? `<label class="est_campo"><span>Página da apostila (pode pular)</span>
       <input class="est_entrada" id="est_gerar_pagina" value="${est_esc(g.pagina)}" oninput="est_geracao.pagina = this.value"></label>` : ""}
-    <button class="est_botao est_botao_largo" ${marcados ? "" : "disabled"} onclick="est_guardarGerados()">${marcados ? `Guardar ${est_quantos(marcados)}` : "Nenhum escolhido"}</button>
-    <div class="est_grupo_botoes"><button class="est_botao est_botao_contorno" onclick="est_geracao.etapa='escolher'; est_desenhar()">Voltar sem guardar</button></div>`;
+    <button class="est_botao est_botao_largo" ${marcados || g.aula ? "" : "disabled"} onclick="est_guardarGerados()">${marcados ? `Guardar ${est_quantos(marcados)}` : g.aula ? "Terminar sem cartões" : "Nenhum escolhido"}</button>
+    <div class="est_grupo_botoes"><button class="est_botao est_botao_contorno" onclick="${g.aula ? "est_ir('aula')" : "est_geracao.etapa='escolher'; est_desenhar()"}">${g.aula ? "Voltar para a aula" : "Voltar sem guardar"}</button></div>`;
   const erro = `<p class="est_erro" role="alert">${est_esc(g.erro)}</p>`;
-  if (g.estudo === "obi") return `${topo}
-    <form class="est_cartao" onsubmit="event.preventDefault(); est_recortar()">
-      <p style="margin-top:0">Passe a limpo assim, uma por linha:<br><strong>pergunta = resposta</strong></p>
-      <label class="est_campo"><span>Suas anotações</span>
-        <textarea class="est_entrada" id="est_gerar_texto" rows="8" oninput="est_geracao.texto = this.value">${est_esc(g.texto)}</textarea></label>
-      <label class="est_campo"><span>Aula de que dia?</span>
-        <input class="est_entrada" id="est_gerar_data" type="date" value="${est_esc(g.data)}" oninput="est_geracao.data = this.value"></label>
-      ${erro}
-      <button class="est_botao est_botao_largo" type="submit">Gerar cartões</button>
-      <p class="est_suave">Aqui não tem IA: o app só recorta o que você escreveu.</p>
-    </form>`;
   return `${topo}
     <div class="est_cartao">
       ${g.imagem ? `<img class="est_previa" src="data:image/jpeg;base64,${g.imagem}" alt="Página escolhida">` : `<p style="margin-top:0">Tire uma foto da página ou escolha um PDF.</p>`}
@@ -1025,7 +1025,8 @@ function est_telaGerar() {
         <input class="est_arquivo" id="est_gerar_arquivo" type="file" accept="image/*,application/pdf" onchange="est_escolherArquivo(this.files[0])">
         <span class="est_botao est_botao_largo ${g.imagem ? "est_botao_contorno" : ""}">${g.imagem ? "Trocar arquivo" : "📷 Foto ou PDF"}</span></label></div>
       <p class="est_suave">Esta página vai para a IA do Google, que no plano grátis pode usar o conteúdo para melhorar os produtos dela. Envie só inglês, nada pessoal.</p>
-    </div>`;
+    </div>
+    <button class="est_voltar" onclick="est_abrirAula('ingles')">✍️ Prefiro digitar a aula</button>`;
 }
 
 // ----- Preparar a imagem -----
@@ -1164,21 +1165,6 @@ async function est_pedirSugestoes() {
   if (est_estado.tela === "gerar") { est_desenhar(); window.scrollTo(0, 0); }
   else est_avisar(g.lista.length ? "Cartões prontos para conferir" : "Não consegui gerar os cartões", null);
 }
-// Obi: recorta cada linha no primeiro sinal de igual
-function est_recortar() {
-  const g = est_geracao, linhas = g.texto.split("\n").map(l => l.trim()).filter(Boolean);
-  const cartoes = [], ruins = [];
-  linhas.forEach(l => {
-    const i = l.indexOf("="), pergunta = l.slice(0, i).trim(), resposta = l.slice(i + 1).trim();
-    if (i > 0 && pergunta && resposta) cartoes.push({ pergunta, resposta }); else ruins.push(l);
-  });
-  g.erro = !linhas.length ? "Escreva pelo menos uma linha."
-    : ruins.length ? `Falta o sinal = ou um dos lados em: "${ruins[0].slice(0, 40)}"`
-    : !g.data ? "Falta o dia da aula." : "";
-  if (!g.erro) { g.lista = est_prepararLista(cartoes); g.etapa = "conferir"; }
-  est_desenhar();
-  if (!g.erro) window.scrollTo(0, 0);
-}
 function est_marcarSugestao(i) { est_geracao.lista[i].sim = !est_geracao.lista[i].sim; est_desenhar(); }
 function est_marcarTodos(sim) { est_geracao.lista.forEach(c => { c.sim = sim; }); est_desenhar(); }
 // Espalha os cartões novos: enche cada dia até 10, a partir de amanhã.
@@ -1196,11 +1182,11 @@ function est_espalhar(codigo, quantos) {
 function est_guardarGerados() {
   const g = est_geracao, escolhidos = g.lista.filter(c => c.sim);
   const origem = c => {
-    if (g.estudo === "obi") return { origem_tipo: "aula", origem_data: g.data, origem_pagina: null };
+    if (g.aula) return { origem_tipo: "aula", origem_data: g.data, origem_pagina: null };
     const pagina = c.folha ? String(c.folha) : g.pagina.trim();
     return { origem_tipo: pagina ? "apostila" : null, origem_data: null, origem_pagina: pagina || null };
   };
-  if (!escolhidos.length) return;
+  if (!escolhidos.length) { if (g.aula) est_acao(() => est_concluirAula(g.aula, 0)); return; }
   const dias = est_espalhar(g.estudo, escolhidos.length);
   est_acao(async () => {
     const fichas = await est_executar(est_banco.from("est_cartoes").upsert(escolhidos.map(c => ({
@@ -1209,10 +1195,165 @@ function est_guardarGerados() {
     const gavetas = await est_executar(est_banco.from("est_treinos").upsert(escolhidos.map((c, i) => ({ id: c.treino, cartao_id: c.id, proxima_revisao: dias[i] }))).select());
     fichas.forEach(l => est_naMesa("est_cartoes", l));
     gavetas.forEach(l => est_naMesa("est_treinos", l));
-    if (g.estudo === "obi") Object.assign(est_ultimaOrigem.obi, { origem_tipo: "aula", origem_data: g.data });
+    if (g.aula) return est_concluirAula(g.aula, escolhidos.length);
     est_geracao = null;
     est_ir("inicio");
     est_avisar(escolhidos.length === 1 ? "1 cartão guardado!" : `${escolhidos.length} cartões guardados!`);
+  });
+}
+
+/* =========================================================
+   9c. AULA DE HOJE (o caderno passado a limpo)
+   Salva sozinha enquanto você digita. Se parar no meio, o
+   Início mostra "Continuar a aula".
+   Linha com "=" vira cartão; as outras ficam como anotação.
+   Nada daqui passa por IA.
+   ========================================================= */
+let est_aula = null;          // a aula aberta; sujo = tem algo ainda não salvo
+let est_salvandoAula = null;  // o salvamento em andamento
+let est_timerAula = null;
+
+function est_aulasDe(codigo) {
+  return est_dados.aulas.filter(a => a.estudo === codigo && !a.arquivada_em)
+    .sort((a, b) => b.data.localeCompare(a.data) || b.criado_em.localeCompare(a.criado_em));
+}
+function est_aulaPelaMetade(codigo) { return est_aulasDe(codigo).find(a => !a.terminada_em); }
+
+// Sem id: continua a que ficou pela metade ou começa uma nova
+async function est_abrirAula(estudo, id = null, nova = false) {
+  if (est_dados.aulasFalhou) return est_avisar("Não consegui ler as aulas. Confira se rodou o SQL do passo 4.");
+  if (!(await est_salvarAula())) { est_ir("aula"); return est_avisar("Esta aula ainda não foi salva. Tente de novo."); }
+  const guardada = id ? est_dados.aulas.find(a => a.id === id) : nova ? null : est_aulaPelaMetade(estudo);
+  est_aula = guardada ? { ...guardada, existe: true, sujo: false }
+    : { id: crypto.randomUUID(), estudo, data: est_hoje(), texto: "", terminada_em: null, existe: false, sujo: false };
+  est_ir("aula");
+  if (guardada) est_buscarAula();
+}
+// Você pode ter digitado em outro aparelho: busca a versão mais nova
+async function est_buscarAula() {
+  const a = est_aula;
+  try {
+    const [linha] = await est_executar(est_banco.from("est_aulas").select("*").eq("id", a.id));
+    if (!linha || a !== est_aula || a.sujo || est_salvandoAula) return;
+    est_naMesa("est_aulas", linha);
+    if (linha.texto === a.texto && linha.data === a.data) return;
+    Object.assign(a, linha);
+    if (est_estado.tela === "aula") est_desenhar();
+  } catch (e) { /* fica com a que está na tela */ }
+}
+// Separa o que vira cartão do que é só anotação
+function est_lerLinhas(texto) {
+  const linhas = texto.split("\n").map(l => l.trim()).filter(Boolean);
+  const cartoes = linhas.map(l => {
+    const i = l.indexOf("=");
+    return i < 0 ? null : { pergunta: l.slice(0, i).trim(), resposta: l.slice(i + 1).trim() };
+  }).filter(c => c && c.pergunta && c.resposta);
+  return { cartoes, anotacoes: linhas.length - cartoes.length };
+}
+function est_contarLinhas() {
+  const { cartoes, anotacoes } = est_lerLinhas(est_aula.texto);
+  return `${est_quantos(cartoes.length)} · ${anotacoes === 1 ? "1 anotação" : `${anotacoes} anotações`}`;
+}
+function est_telaAula() {
+  const a = est_aula, outras = est_aulasDe(a.estudo).filter(x => x.id !== a.id);
+  return `
+    <button class="est_voltar" onclick="est_ir('inicio')">‹ Voltar</button>
+    <div class="est_linha" style="margin-bottom:12px"><h2 style="margin:0;font-size:20px">Aula de ${est_NOMES[a.estudo]}</h2>
+      <input class="est_entrada" style="width:auto" type="date" aria-label="Dia da aula" value="${est_esc(a.data)}" onchange="if(this.value){est_aula.data=this.value;est_mexeuNaAula()}else{this.value=est_aula.data}"></div>
+    <p style="margin:0 0 8px">Para virar cartão, escreva <strong>pergunta = resposta</strong>. O resto fica como anotação.</p>
+    <textarea class="est_entrada est_caderno" id="est_aula_texto" aria-label="Anotações da aula" oninput="est_aula.texto=this.value; est_mexeuNaAula()">${est_esc(a.texto)}</textarea>
+    <div class="est_linha" style="margin:8px 0 16px">
+      <span class="est_suave"><span id="est_aula_conta">${est_contarLinhas()}</span><br><span id="est_aula_estado" role="status">${a.sujo ? "Salvando…" : a.existe ? "Tudo salvo" : "Salva sozinho"}</span></span>
+      <button class="est_botao est_botao_contorno est_botao_pequeno" onclick="est_porIgual()">Pôr o =</button></div>
+    <button class="est_botao est_botao_largo" onclick="est_terminarAula()">${a.terminada_em ? "Conferir cartões" : "Terminei a aula"}</button>
+    ${a.existe ? `<div class="est_grupo_botoes"><button class="est_botao est_botao_contorno" onclick="est_arquivarAula('${a.id}', true)">Arquivar esta aula</button></div>` : ""}
+    ${a.existe ? `<button class="est_voltar" onclick="est_abrirAula('${a.estudo}', null, true)">Começar outra aula</button>` : ""}
+    ${outras.length ? `<details class="est_arquivados"><summary>Outras aulas (${outras.length})</summary>
+      ${outras.map(x => `<button class="est_cartao" onclick="est_abrirAula('${x.estudo}','${x.id}')"><strong>Aula de ${est_dataCurta(x.data)}</strong>
+        <span class="est_detalhes">${x.terminada_em ? "Terminada" : "Pela metade"}</span></button>`).join("")}</details>` : ""}`;
+}
+// No teclado do celular o "=" fica escondido: este botão põe para você
+function est_porIgual() {
+  const campo = document.getElementById("est_aula_texto");
+  campo.focus();
+  campo.setRangeText(" = ", campo.selectionStart, campo.selectionEnd, "end");
+  est_aula.texto = campo.value;
+  est_mexeuNaAula();
+}
+function est_dizerAula(texto) {
+  const lugar = document.getElementById("est_aula_estado");
+  if (lugar) lugar.textContent = texto;
+}
+// Espera você parar de digitar por 1 segundo e salva
+function est_mexeuNaAula() {
+  est_aula.sujo = true;
+  document.getElementById("est_aula_conta").textContent = est_contarLinhas();
+  est_dizerAula("Salvando…");
+  clearTimeout(est_timerAula);
+  est_timerAula = setTimeout(est_salvarAula, 1000);
+}
+// Devolve true quando não sobrou nada por salvar
+async function est_salvarAula() {
+  clearTimeout(est_timerAula);
+  const a = est_aula;
+  if (!a || (!a.sujo && !est_salvandoAula)) return true;
+  if (!a.existe && !a.texto.trim()) { a.sujo = false; est_dizerAula("Salva sozinho"); return true; } // aula vazia não é criada
+  if (!est_salvandoAula) est_salvandoAula = (async () => {
+    try {
+      while (a.sujo) { // se você digitou durante o envio, envia de novo
+        a.sujo = false;
+        const linha = await est_criar("est_aulas", { id: a.id, estudo: a.estudo, data: a.data, texto: a.texto, alterado_em: new Date().toISOString() });
+        est_naMesa("est_aulas", linha);
+        a.existe = true;
+      }
+      if (a === est_aula) est_dizerAula("Tudo salvo");
+      return true;
+    } catch (e) {
+      console.error("[est] aula:", e);
+      a.sujo = true;
+      if (a === est_aula) est_dizerAula("Ainda não salvei. Não feche: vou tentar de novo.");
+      return false;
+    } finally { est_salvandoAula = null; }
+  })();
+  return est_salvandoAula;
+}
+setInterval(() => { if (est_aula && est_aula.sujo && !est_salvandoAula && est_banco) est_salvarAula(); }, 8000);
+window.addEventListener("beforeunload", e => { if (est_aula && est_aula.sujo) { est_salvarAula(); e.preventDefault(); } });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") est_salvarAula();
+  else if (est_estado.tela === "aula" && est_aula && est_aula.existe) est_buscarAula();
+});
+
+function est_terminarAula() {
+  const a = est_aula;
+  if (!a.texto.trim()) return est_avisar("Escreva alguma coisa primeiro.");
+  est_acao(async () => {
+    if (!(await est_salvarAula())) throw new Error("Aula não salva");
+    const { cartoes } = est_lerLinhas(a.texto);
+    if (!cartoes.length) return est_concluirAula(a.id, 0);
+    est_geracao = { estudo: a.estudo, aula: a.id, data: a.data, etapa: "conferir", lista: [], pagina: "", aviso: "", erro: "" };
+    est_geracao.lista = est_prepararLista(cartoes);
+    est_ir("gerar");
+  });
+}
+async function est_concluirAula(id, quantos) {
+  const aula = await est_gravar("est_aulas", id, { terminada_em: new Date().toISOString() });
+  // Obi: o "onde parei" acompanha a aula mais recente
+  if (aula.estudo === "obi" && est_aulasDe("obi")[0].id === id) {
+    await est_gravar("est_estudos", est_estudo("obi").id, { onde_parei: `Aula de ${est_dataCurta(aula.data)}` });
+  }
+  est_geracao = null;
+  est_aula = null;
+  est_ir("inicio");
+  est_avisar(quantos ? `Aula terminada! ${quantos === 1 ? "1 cartão guardado" : `${quantos} cartões guardados`}.` : "Aula terminada!");
+}
+function est_arquivarAula(id, arquivar) {
+  est_acao(async () => {
+    if (!(await est_salvarAula())) throw new Error("Aula não salva");
+    await est_gravar("est_aulas", id, { arquivada_em: arquivar ? new Date().toISOString() : null });
+    est_aula = null;
+    est_ir("inicio");
+    est_avisar(arquivar ? "Aula arquivada. Os cartões dela continuam." : "Aula de volta", arquivar ? () => est_arquivarAula(id, false) : null);
   });
 }
 
